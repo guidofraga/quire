@@ -106,8 +106,58 @@ pub(super) fn tokens(src: &str) -> Vec<Tok<'_>> {
 /// The formula with its references moved by `by` rows and columns: those that aren't fixed with
 /// `$`, or all of them. `None` when one would leave the sheet.
 pub(super) fn moved(src: &str, by: (isize, isize), all: bool) -> Option<String> {
-    let mut out = String::with_capacity(src.len());
-    let toks = tokens(src);
+    shifted(&tokens(src), |_| by, all)
+}
+
+/// A formula of sheet `own` as its table has it, where each sheet starts at its first filled cell.
+/// `corner` is that cell, by the sheet's name; what is in a sheet it doesn't know stays as it is.
+/// `None` when a reference is to a cell before that.
+pub(super) fn from_sheet(
+    src: &str,
+    own: &str,
+    corner: impl Fn(&str) -> Option<(isize, isize)>,
+) -> Option<String> {
+    let mut toks = tokens(src);
+    let mut i = 0;
+    while let Some(t) = toks.get_mut(i) {
+        if let Tok::Name(n) = t {
+            // what Excel writes before the functions newer than its file format
+            let n = n.strip_prefix("_xlfn.").unwrap_or(n);
+            *t = Tok::Name(n.strip_prefix("_xlws.").unwrap_or(n));
+        }
+        // `Data!A1` in Data itself is `A1`; in `[1]Data!A1` and `Jan:Data!A1` it is part of a longer name
+        let before = |n: usize| i.checked_sub(n).and_then(|i| toks.get(i));
+        let longer = before(1) == Some(&Tok::Sign(']'))
+            || (before(1) == Some(&Tok::Sign(':')) && matches!(before(2), Some(Tok::Name(_))));
+        if sheet_at(&toks, i).is_some_and(|s| same_sheet(&s, own)) && !longer {
+            toks.drain(i..i + 2);
+        } else {
+            i += 1;
+        }
+    }
+    let back = |(row, col): (isize, isize)| (-row, -col);
+    let here = back(corner(own).unwrap_or_default());
+    shifted(&toks, |sheet| sheet.map_or(here, |s| corner(s).map_or((0, 0), back)), true)
+}
+
+/// Excel takes two sheets' names for the same whatever their capitals.
+pub(super) fn same_sheet(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The sheet named at `i`, when a `!` follows: `Data!`, `'My data'!`.
+fn sheet_at(toks: &[Tok], i: usize) -> Option<String> {
+    let Some(Tok::Name(n)) = toks.get(i) else { return None };
+    if toks.get(i + 1) != Some(&Tok::Sign('!')) {
+        return None;
+    }
+    let quoted = n.strip_prefix('\'').and_then(|n| n.strip_suffix('\''));
+    Some(quoted.map_or_else(|| (*n).to_string(), |n| n.replace("''", "'")))
+}
+
+/// The formula with each reference moved by what `by` says for the sheet written before it.
+fn shifted(toks: &[Tok], by: impl Fn(Option<&str>) -> (isize, isize), all: bool) -> Option<String> {
+    let mut out = String::new();
     for (i, t) in toks.iter().enumerate() {
         match t {
             // `LOG10(` is a function and not a cell
@@ -116,6 +166,13 @@ pub(super) fn moved(src: &str, by: (isize, isize), all: bool) -> Option<String> 
                     let to = if fixed && !all { at } else { at.checked_add_signed(by)? };
                     (to < most).then_some(to)
                 };
+                // in `Data!A1:B2` the sheet is the second cell's too
+                let sheet = i.checked_sub(2).and_then(|n| sheet_at(toks, n)).or_else(|| {
+                    let range = toks.get(i.checked_sub(1)?) == Some(&Tok::Sign(':'))
+                        && matches!(toks.get(i.checked_sub(2)?), Some(Tok::Cell(_)));
+                    range.then(|| sheet_at(toks, i.checked_sub(4)?)).flatten()
+                });
+                let by = by(sheet.as_deref());
                 let row = go(c.row, c.fixed_row, by.0, ROWS)?;
                 let col = go(c.col, c.fixed_col, by.1, COLS)?;
                 let sign = |fixed| if fixed { "$" } else { "" };
@@ -372,6 +429,34 @@ mod tests {
     }
 
     #[test]
+    fn a_formula_from_its_sheet() {
+        // `s` starts at B2, `As` at C3 and `My data` at A1
+        let corner = |s: &str| match s {
+            "s" => Some((1, 1)),
+            "As" => Some((2, 2)),
+            "My data" => Some((0, 0)),
+            _ => None,
+        };
+        for (f, want) in [
+            ("B2*2", Some("A1*2")),
+            ("s!B2*2", Some("A1*2")),
+            ("S!B2:s!C3", Some("A1:B2")),
+            // the end of another sheet's name is not this sheet
+            ("As!C3*2", Some("As!A1*2")),
+            ("SUM(As!C3:D4)+C3", Some("SUM(As!A1:B2)+B2")),
+            ("'My data'!A1+$B$2", Some("'My data'!A1+$A$1")),
+            ("[1]s!B2", Some("[1]s!A1")),
+            ("SUM(Jan:s!B2)", Some("SUM(Jan:s!A1)")),
+            ("Gone!A1", Some("Gone!A1")),
+            ("\"see s!B2 _xlfn.\"", Some("\"see s!B2 _xlfn.\"")),
+            ("_xlfn._xlws.FILTER(B2)+_xlfn.IFNA(B3,0)", Some("FILTER(A1)+IFNA(A2,0)")),
+            ("A1", None),
+        ] {
+            assert_eq!(from_sheet(f, "s", corner).as_deref(), want, "{f}");
+        }
+    }
+
+    #[test]
     fn powers_read_in_two_ways() {
         for f in [
             "-A1^2",
@@ -440,7 +525,7 @@ mod tests {
             }
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             assert_eq!(moved(&s, (0, 0), true).as_deref(), Some(s.as_str()));
-            let _ = (reads(&s), read_two_ways(&s), to_excel(&s));
+            let _ = (reads(&s), read_two_ways(&s), to_excel(&s), from_sheet(&s, "B", |_| Some((1, 1))));
         }
     }
 }

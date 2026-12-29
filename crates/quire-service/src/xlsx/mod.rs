@@ -29,8 +29,8 @@ pub(crate) const MAX_PARTS: usize = 10_000;
 /// The most a whole workbook may hold: its parts uncompressed, and its cells (a text many cells
 /// share counts for each of them, as each gets its own copy).
 pub(crate) const MAX_BOOK_BYTES: u64 = 256 << 20;
-/// What a cell takes besides its text.
-const CELL_BYTES: u64 = 64;
+/// What a cell takes besides its text, in the map it is kept in.
+const CELL_BYTES: u64 = 160;
 pub(crate) const TOO_LARGE: &str = "this file is too large or damaged";
 
 /// The most cells and columns a sheet brings into a table: more is no table to read on a page.
@@ -136,11 +136,16 @@ fn child<'a>(n: Node<'a>, name: &str) -> Option<Node<'a>> {
 /// The `<t>` texts below a node, joined (shared strings with runs, inline strings); how a word is
 /// read aloud, which Japanese files carry beside it, is no part of it.
 fn texts(n: Node) -> String {
-    n.descendants()
-        .filter(|d| d.tag_name().name() == "t" && !d.ancestors().any(|a| a.tag_name().name() == "rPh"))
-        .filter_map(|d| d.text())
-        .map(unescaped)
-        .collect()
+    let mut out = String::new();
+    let mut left = vec![n];
+    while let Some(d) = left.pop() {
+        match d.tag_name().name() {
+            "rPh" => {}
+            "t" => out.extend(d.text().map(unescaped)),
+            _ => left.extend(d.children().rev()),
+        }
+    }
+    out
 }
 
 /// `_x000D_` in a file's text is the sign with that number, one XML has no place for.
@@ -480,6 +485,8 @@ pub struct SheetTable {
     pub header: bool,
     /// Formulas that came in as the value Excel had calculated.
     pub as_values: usize,
+    /// Formulas that give an error in the table and have no value in the file to take their place.
+    pub in_error: usize,
     /// The sheet's rows and columns, when some were left out for being too many.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cut_from: Option<(usize, usize)>,
@@ -508,6 +515,10 @@ pub fn read(bytes: &[u8], manner: &Manner) -> Result<Vec<SheetTable>> {
 
 /// [`read`] for a file that came as base64.
 pub fn read_base64(data: &str, manner: &Manner) -> Result<Vec<SheetTable>> {
+    // larger than all it may hold, before it is even decoded
+    if data.len() as u64 / 4 * 3 > MAX_BOOK_BYTES {
+        return Err(ServiceError(TOO_LARGE.into()));
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|e| ServiceError(format!("this is not an Excel file: {e}")))?;
@@ -537,11 +548,16 @@ fn typed_text(s: &str) -> String {
     if t.starts_with('=') || numeric || marked { format!("=\"{}\"", t.replace('"', "\"\"")) } else { s }
 }
 
+/// The first row and the first column with something in them: where the sheet's table starts.
+fn corner_of(sheet: &RawSheet) -> Option<(usize, usize)> {
+    let filled = || sheet.cells.iter().filter(|(_, c)| c.value.is_some() || c.formula.is_some());
+    Some((filled().map(|(at, _)| at.0).min()?, filled().map(|(at, _)| at.1).min()?))
+}
+
 fn table(sheet: &RawSheet, book: &Book, manner: &Manner) -> Result<Option<SheetTable>> {
     let filled =
         || sheet.cells.iter().filter(|(_, c)| c.value.is_some() || c.formula.is_some()).map(|(at, _)| *at);
-    let Some(top) = filled().map(|a| a.0).min() else { return Ok(None) };
-    let left = filled().map(|a| a.1).min().unwrap_or(0);
+    let Some((top, left)) = corner_of(sheet) else { return Ok(None) };
     let bottom = filled().map(|a| a.0).max().unwrap_or(top);
     let right = filled().map(|a| a.1).max().unwrap_or(left);
     let (height, width) = (bottom - top + 1, right - left + 1);
@@ -563,8 +579,11 @@ fn table(sheet: &RawSheet, book: &Book, manner: &Manner) -> Result<Option<SheetT
     let mut formats = Map::new();
     let mut formulas: BTreeMap<(usize, usize), (String, String)> = BTreeMap::new();
     let mut as_values = 0;
-    let own = [format!("{}!", sheet.name), format!("'{}'!", sheet.name.replace('\'', "''"))];
-    let corner = (isize::try_from(top).unwrap_or(0), isize::try_from(left).unwrap_or(0));
+    let corner = |name: &str| {
+        book.sheets.iter().find(|s| formula::same_sheet(&s.name, name)).and_then(corner_of).map(
+            |(row, col)| (isize::try_from(row).unwrap_or_default(), isize::try_from(col).unwrap_or_default()),
+        )
+    };
     for (at, c) in sheet.cells.iter().filter(|(at, _)| inside(at)) {
         let (r, col) = (at.0 - top, at.1 - left);
         let (value, format) = typed_cell(c, look(c), book, manner);
@@ -573,11 +592,7 @@ fn table(sheet: &RawSheet, book: &Book, manner: &Manner) -> Result<Option<SheetT
             formats.insert(cell_label(r, col), Json::Object(format));
         }
         if let Some(f) = &c.formula {
-            let mut f = f.replace("_xlfn.", "").replace("_xlws.", "");
-            for name in &own {
-                f = f.replace(name.as_str(), "");
-            }
-            match formula::moved(&f, (-corner.0, -corner.1), true).filter(|f| !formula::read_two_ways(f)) {
+            match formula::from_sheet(f, &sheet.name, corner).filter(|f| !formula::read_two_ways(f)) {
                 Some(f) => {
                     formulas.insert((r, col), (f, value.clone()));
                 }
@@ -588,12 +603,13 @@ fn table(sheet: &RawSheet, book: &Book, manner: &Manner) -> Result<Option<SheetT
             *cell = value;
         }
     }
-    as_values += keep_formulas(&mut rows, &formats, &formulas, |at| {
+    let (not_kept, in_error) = keep_formulas(&mut rows, &formats, &formulas, |at| {
         sheet
             .cells
             .get(&(at.0 + top, at.1 + left))
             .map(|c| (c.value.clone(), c.boolean, look(c), book.from_1904))
     })?;
+    as_values += not_kept;
 
     let merged = sheet
         .merged
@@ -636,6 +652,7 @@ fn table(sheet: &RawSheet, book: &Book, manner: &Manner) -> Result<Option<SheetT
         lines: (drawn && !grid).then_some("none"),
         header,
         as_values,
+        in_error,
         cut_from: ((lines, columns) != (height, width)).then_some((height, width)),
     }))
 }
@@ -675,8 +692,12 @@ fn typed_cell(c: &RawCell, look: &Look, book: &Book, manner: &Manner) -> (String
             None => (typed(number), None),
         },
         Numbers::Day | Numbers::Time => {
-            let minutes = (day.fract() * 1440.0).round();
-            let time = format!("{:02}:{:02}", (minutes / 60.0).floor(), minutes % 60.0);
+            let seconds = (day.fract() * 86400.0).round();
+            let (minutes, over) = ((seconds / 60.0).floor(), seconds % 60.0);
+            let mut time = format!("{:02}:{:02}", (minutes / 60.0).floor(), minutes % 60.0);
+            if over > 0.0 {
+                time.push_str(&format!(":{over:02}"));
+            }
             // a formula goes on being shown as its day, as in Excel, whatever the fraction
             let shown = (c.formula.is_some() && look.numbers == Numbers::Day && day > 60.0)
                 .then(|| manner.day.to_string());
@@ -728,26 +749,28 @@ fn as_format(look: &Look, number: Option<String>) -> Map<String, Json> {
     out
 }
 
-/// Puts in the formulas that give what Excel calculated, and says how many didn't. One that reads
-/// a cell that gives something else goes in once that cell has its value.
+/// Puts in the formulas that give what Excel calculated, and says how many didn't, and how many
+/// stayed though they give an error: the file has no value for those. One that reads a cell that
+/// gives something else goes in once that cell has its value.
 fn keep_formulas<'a>(
     rows: &mut [Vec<String>],
     formats: &Map<String, Json>,
     formulas: &BTreeMap<(usize, usize), (String, String)>,
     was: impl Fn((usize, usize)) -> Option<(Option<Json>, bool, &'a Look, bool)>,
-) -> Result<usize> {
+) -> Result<(usize, usize)> {
     fn put(rows: &mut [Vec<String>], at: (usize, usize), text: String) {
         if let Some(c) = rows.get_mut(at.0).and_then(|r| r.get_mut(at.1)) {
             *c = text;
         }
     }
     if formulas.is_empty() {
-        return Ok(0);
+        return Ok((0, 0));
     }
     for (at, (f, _)) in formulas {
         put(rows, *at, format!("={f}"));
     }
     let mut left: BTreeSet<(usize, usize)> = formulas.keys().copied().collect();
+    let mut in_error = 0;
     const ROUNDS: usize = 12;
     for round in 1..=ROUNDS {
         let doc = json!({
@@ -756,6 +779,10 @@ fn keep_formulas<'a>(
         });
         let report = crate::report(&doc)?;
         let cells = report.regions.first().and_then(|v| v.cells.as_ref());
+        let error = |at: &&(usize, usize)| {
+            cells.and_then(|c| c.get(at.0)?.get(at.1)).is_some_and(|c| c.error.is_some())
+        };
+        in_error = left.iter().filter(error).count();
         let wrong: BTreeSet<(usize, usize)> = left
             .iter()
             .copied()
@@ -787,7 +814,7 @@ fn keep_formulas<'a>(
             put(rows, at, formulas.get(&at).map(|(_, v)| v.clone()).unwrap_or_default());
         }
     }
-    Ok(formulas.len() - left.len())
+    Ok((formulas.len() - left.len(), in_error))
 }
 
 /// Whether a cell shows what Excel had calculated for it.
@@ -811,7 +838,7 @@ fn agrees(now: &crate::CellView, was: Option<&Json>, boolean: bool, look: &Look,
             }
             let (Some(a), Some(b)) = (now.si, v.as_f64()) else { return false };
             let plain = !now.text.as_deref().unwrap_or("").contains('\'');
-            plain && (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1e-6)
+            plain && (a - b).abs() <= (1e-12 * a.abs().max(b.abs())).max(1e-15)
         }
     }
 }

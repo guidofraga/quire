@@ -145,6 +145,108 @@ fn a_file_not_calculated_yet() -> R {
     Ok(())
 }
 
+/// A workbook with these sheets, each cell a number, a day with its hour or a formula, not calculated.
+fn uncalculated(sheets: &[(&str, &str)]) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+    const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mut parts = vec![(
+        "xl/styles.xml".to_string(),
+        format!(
+            "<styleSheet xmlns=\"{MAIN}\"><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"22\"/><xf numFmtId=\"21\"/></cellXfs></styleSheet>"
+        ),
+    )];
+    let (mut list, mut rels) = (String::new(), String::new());
+    for (i, (name, cells)) in sheets.iter().enumerate() {
+        list += &format!("<sheet name=\"{name}\" sheetId=\"{0}\" r:id=\"r{0}\"/>", i + 1);
+        rels += &format!(
+            "<Relationship Id=\"r{0}\" Type=\"{RELS}/worksheet\" Target=\"worksheets/sheet{0}.xml\"/>",
+            i + 1
+        );
+        parts.push((
+            format!("xl/worksheets/sheet{}.xml", i + 1),
+            format!("<worksheet xmlns=\"{MAIN}\"><sheetData>{cells}</sheetData></worksheet>"),
+        ));
+    }
+    rels += &format!("<Relationship Id=\"s\" Type=\"{RELS}/styles\" Target=\"styles.xml\"/>");
+    parts.push((
+        "xl/workbook.xml".into(),
+        format!("<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELS}\"><sheets>{list}</sheets></workbook>"),
+    ));
+    let package = "http://schemas.openxmlformats.org/package/2006/relationships";
+    parts.push((
+        "xl/_rels/workbook.xml.rels".into(),
+        format!("<Relationships xmlns=\"{package}\">{rels}</Relationships>"),
+    ));
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, text) in parts {
+        z.start_file(name, zip::write::SimpleFileOptions::default())?;
+        std::io::Write::write_all(&mut z, text.as_bytes())?;
+    }
+    Ok(z.finish()?.into_inner())
+}
+
+/// `As!B2` in the sheet `s` is not `AB2` of `s`: with nothing calculated in the file to compare
+/// with, it was a wrong number and nobody was told.
+#[test]
+fn another_sheet_is_not_read_as_this_one() -> R {
+    let file = uncalculated(&[
+        (
+            "s",
+            "<row r=\"1\"><c r=\"A1\"><v>5</v></c><c r=\"B1\"><f>As!B2*2</f></c><c r=\"C1\"><f>s!A1*2</f></c>\
+             <c r=\"D1\"><f>B1+1</f></c></row><row r=\"2\"><c r=\"AB2\"><v>7</v></c></row>",
+        ),
+        ("As", "<row r=\"2\"><c r=\"B2\"><v>1000</v></c></row>"),
+    ])?;
+    let book = read(&file, &Manner::default())?;
+    // the other sheet's table would start at its B2
+    assert_eq!(book[0].rows[0][..4], ["5", "=As!A1*2", "=A1*2", "=B1+1"]);
+    // both the one that reads it and the one that reads that one
+    assert_eq!((book[0].as_values, book[0].in_error), (0, 2));
+    assert_eq!((book[1].as_values, book[1].in_error), (0, 0));
+    Ok(())
+}
+
+#[test]
+fn an_hour_keeps_its_seconds() -> R {
+    let file = uncalculated(&[(
+        "s",
+        "<row r=\"1\"><c r=\"A1\" s=\"1\"><v>46385.43107638889</v></c><c r=\"B1\" s=\"2\"><v>0.043437500000000004</v></c>\
+         <c r=\"C1\" s=\"2\"><v>0.5</v></c></row>",
+    )])?;
+    assert_eq!(read(&file, &brazilian())?[0].rows, [["29/12/2026 10:20:45", "01:02:33", "12:00"]]);
+    Ok(())
+}
+
+#[test]
+fn a_formula_in_error_goes_to_excel_with_its_error() -> R {
+    let (_, parts) = exported(json!({ "rows": [["0", "=1/A1", "=1+"]] }))?;
+    let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("no sheet")?;
+    assert!(sheet.contains("t=\"e\"><f>1/A1</f><v>#DIV/0!</v>"), "{sheet}");
+    // one Excel can't read would make it refuse the file
+    assert!(sheet.contains("t=\"e\"><v>#VALUE!</v>"), "{sheet}");
+    Ok(())
+}
+
+#[test]
+fn a_text_longer_than_excel_holds_is_said() -> R {
+    let table =
+        |n: usize| json!({ "id": "t", "kind": "table", "at": [0, 0], "rows": [["a", "x".repeat(n)]] });
+    exported(table(32_767))?;
+    let said = exported(table(32_768)).err().ok_or("it was written")?.to_string();
+    assert_eq!(said, "the cell B1 has more text than Excel holds in one (32767 characters)");
+    Ok(())
+}
+
+#[test]
+fn a_number_a_little_off_what_excel_had_is_not_taken_for_it() {
+    let view = |si: f64| crate::CellView { si: Some(si), ..Default::default() };
+    let look = Look::default();
+    let same = |now: f64, was: f64| agrees(&view(now), Some(&json!(was)), false, &look, false);
+    assert!(!same(1e12 + 500.0, 1e12));
+    assert!(same(0.1 + 0.2, 0.3));
+    assert!(same(1.0 / 3.0, 0.333_333_333_333_333));
+}
+
 #[test]
 fn texts_that_look_like_something_else_stay_texts() {
     for (text, want) in [

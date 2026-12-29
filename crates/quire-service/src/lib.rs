@@ -970,7 +970,7 @@ pub(crate) fn unit_choices(
         .collect()
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CellView {
     /// The value, for 2D rendering; `None` for text and blank cells.
