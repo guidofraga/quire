@@ -59,7 +59,8 @@ test("a title dragged far right on the canvas keeps its full width", async ({ pa
   await page.getByRole("button", { name: /Simply supported beam/ }).click();
   await showView(page, "Canvas");
   const title = region(page, "bmfnru");
-  await expect(title).toContainText("Simply supported steel beam");
+  // set as a title, not the plain text drawn until the engine answers
+  await expect(title.locator(".title")).toContainText("Simply supported steel beam");
   const before = await settled(title);
   await page.mouse.move(before.x + 6, before.y + before.height / 2);
   await page.mouse.down();
