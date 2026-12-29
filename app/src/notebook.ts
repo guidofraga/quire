@@ -230,6 +230,26 @@ export const panel = (): Panel => {
   return isWeb && p === "notebook" ? "headings" : p;
 };
 
+/** A second panel, under that one. */
+const belowRead = read<unknown>("quire.sidebar.below", null);
+const [second, setSecond] = createSignal<Panel | null>(PANELS.find((p) => p === belowRead) ?? null);
+
+export const below = (): Panel | null => {
+  const p = second();
+  return p === panel() || (isWeb && p === "notebook") ? null : p;
+};
+
+/** The part of the height that the panel above has, with two. */
+const SPLIT_LEAST = 0.15;
+const [splitAt, setSplitSignal] = createSignal(0.5);
+export { splitAt };
+export function setSplitAt(part: number) {
+  const at = Number.isFinite(part) ? Math.min(1 - SPLIT_LEAST, Math.max(SPLIT_LEAST, part)) : 0.5;
+  setSplitSignal(at);
+  write("quire.sidebar.split", at);
+}
+setSplitAt(Number(read<unknown>("quire.sidebar.split", 0.5)));
+
 /** Whether a panel is on screen. */
 export const sidebarShown = () => pane() ?? nb.book !== null;
 
@@ -243,17 +263,39 @@ export function setPaneOpen(open: boolean) {
   write("quire.sidebar.pane", open);
 }
 
-/** Open a panel, or put another in the place of the one that is open. */
-export function showPanel(p: Panel) {
+export const panelShown = (p: Panel) => sidebarShown() && (p === panel() || p === below());
+
+function setPanels(above: Panel, under: Panel | null) {
   batch(() => {
-    setPicked(p);
-    write("quire.sidebar.panel", p);
+    setPicked(above);
+    write("quire.sidebar.panel", above);
+    setSecond(under);
+    write("quire.sidebar.below", under);
     setPaneOpen(true);
   });
 }
 
-/** The list of the document that shows, for the part in view. */
-export const list = (): List => (panel() === "notebook" ? "headings" : (panel() as List));
+/** Open a panel: in the place of the one that is open, or of the one above when there are two. */
+export function showPanel(p: Panel) {
+  if (p === below()) setPaneOpen(true);
+  else setPanels(p, below());
+}
+
+/** Open a panel above or below the one that is open; with two, it takes the place of the one there. */
+export function placePanel(p: Panel, where: "above" | "below") {
+  const [top, under] = [panel(), below()];
+  // one of the two that show changes places with the other; one alone has no other to be beside
+  if (p === top) return where === "below" && under ? setPanels(under, p) : setPaneOpen(true);
+  if (where === "below") setPanels(top, p);
+  else setPanels(p, under === null || under === p ? top : under);
+}
+
+/** Close one panel: the other, if there is one, has the whole height. */
+export function hidePanel(p: Panel) {
+  const under = below();
+  if (under === null) return setPaneOpen(false);
+  setPanels(p === under ? panel() : under, null);
+}
 
 export function setSidebarWidth(px: number) {
   const w = Math.round(Math.min(SIDEBAR_MOST, Math.max(SIDEBAR_LEAST, px)));
