@@ -1684,6 +1684,8 @@ let evaluating: () => boolean = () => false;
 export function trackReports(pending: () => boolean) {
   evaluating = pending;
 }
+/** Whether the results shown may be older than the document. */
+export const resultsPending = () => evaluating();
 
 /**
  * Show an engine report, holding back the errors the edit in progress would cause. `fresh`: it is

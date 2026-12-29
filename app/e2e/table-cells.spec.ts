@@ -191,7 +191,7 @@ test("cells merge without hiding a number, and follow rows", async ({ page }) =>
   await cell(page, 1, 0).click();
   await cell(page, 2, 0).click({ modifiers: ["Shift"] });
   await merge();
-  await expect(page.getByText("A merged cell keeps one content")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "A merged cell keeps one content" })).toBeAttached();
   expect(await merged()).toEqual(["A1:B1"]);
   await expect(cell(page, 3, 0)).toContainText("30 kN");
 
@@ -1038,4 +1038,25 @@ test("Greek letters are written by name in a cell, as on the page", async ({ pag
     ]);
   await expect(cell(page, 0, 1)).toContainText("4");
   await expect(cell(page, 2, 1)).toContainText("2");
+});
+
+test("two numbers just typed aren't joined by a merge, before their results come", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  if (!(await page.locator(".inspector").isVisible())) await page.keyboard.press("Meta+Alt+i");
+  // the engine answers late, as with a long document
+  await page.route(/\/api\/(eval|report)/, async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue().catch(() => {});
+  });
+  await cell(page, 0, 0).dblclick();
+  await page.keyboard.type("10 kN");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("20 kN");
+  await page.keyboard.press("Enter");
+  await cell(page, 0, 0).click();
+  await cell(page, 1, 0).click({ modifiers: ["Shift"] });
+  await page.locator(".inspector").getByRole("button", { name: "Merge Cells" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "A merged cell keeps one content" })).toBeAttached();
+  expect((await stored(page)).merged).toBeUndefined();
 });
