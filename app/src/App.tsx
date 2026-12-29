@@ -896,10 +896,15 @@ function openErrorsMenu(e: MouseEvent) {
   setMenu({
     x: box.left,
     y: box.bottom + 4,
-    items: errorList().map(({ region, view, error }) => ({
-      label: `${partText(region, view)} — ${error.length > 60 ? `${error.slice(0, 59)}…` : error}`,
-      run: () => (closeMenu(), reveal(region)),
-    })),
+    items: errorList().map(({ region, view, error }) => {
+      const where = partText(region, view);
+      const what = error.length > 60 ? `${error.slice(0, 59)}…` : error;
+      return {
+        label: `${where} — ${what}`,
+        html: `${esc(where)}<span class="cm-note">${esc(what)}</span>`,
+        run: () => (closeMenu(), reveal(region)),
+      };
+    }),
   });
 }
 
@@ -943,8 +948,10 @@ function openCommentsMenu(e: MouseEvent) {
     items: openConversations().map(({ region, comments }) => {
       const last = comments.at(-1)!;
       const text = last.text.replace(/\s+/g, " ");
+      const short = text.length > 60 ? `${text.slice(0, 59)}…` : text;
       return {
-        label: `${writer(last)}: ${text.length > 60 ? `${text.slice(0, 59)}…` : text}`,
+        label: `${writer(last)}: ${short}`,
+        html: `${esc(writer(last))}<span class="cm-note">${esc(short)}</span>`,
         run: () => (closeMenu(), showComments(region)),
       };
     }),

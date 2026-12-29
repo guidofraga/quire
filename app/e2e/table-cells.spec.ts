@@ -581,7 +581,8 @@ test("a choice in a cell given another name is offered to what reads it", async 
     ],
   });
   await cell(page, 0, 0).dblclick();
-  await cell(page, 0, 1).click();
+  // beside the list of options in it, which a click opens
+  await cell(page, 0, 1).click({ position: { x: 3, y: 3 } });
   const inspector = page.locator(".inspector");
   if (!(await inspector.isVisible())) await page.keyboard.press("Meta+Alt+i");
   const name = inspector.getByLabel("Name").last();

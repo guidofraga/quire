@@ -158,8 +158,14 @@
   --radius-menu: var(--radius-l);
   --radius-panel: var(--radius-l);
   --radius-dialog: var(--radius-xl);
-  --shadow-menu: 0 8px 28px rgba(0, 0, 0, 0.18);
-  --shadow-dialog: 0 18px 50px rgba(0, 0, 0, 0.28);
+  /* what floats over the window: lighter than it, in either theme */
+  --raised: #ffffff;
+  /* the row the pointer or the arrows are on, in a menu or a list */
+  --row-active: rgba(20, 30, 60, 0.07);
+  /* two layers: a tight one draws the edge, a wide one lifts */
+  --shadow-bar: 0 1px 2px rgba(15, 20, 35, 0.06), 0 4px 14px rgba(15, 20, 35, 0.09);
+  --shadow-menu: 0 1px 3px rgba(15, 20, 35, 0.07), 0 10px 30px rgba(15, 20, 35, 0.14);
+  --shadow-dialog: 0 2px 6px rgba(15, 20, 35, 0.08), 0 24px 64px rgba(15, 20, 35, 0.24);
   --math-font: "Quire Math", "STIX Two Math", "Latin Modern Math", "Cambria Math", serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: light dark;
@@ -179,8 +185,11 @@
     --ok-ink: #5fd17a;
     --unit-chrome: #78aefc;
     --constant-chrome: #c4a5ff;
-    --shadow-menu: 0 8px 28px rgba(0, 0, 0, 0.45);
-    --shadow-dialog: 0 18px 50px rgba(0, 0, 0, 0.55);
+    --raised: #303136;
+    --row-active: rgba(255, 255, 255, 0.1);
+    --shadow-bar: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.32);
+    --shadow-menu: 0 1px 3px rgba(0, 0, 0, 0.35), 0 10px 30px rgba(0, 0, 0, 0.45);
+    --shadow-dialog: 0 2px 6px rgba(0, 0, 0, 0.35), 0 24px 64px rgba(0, 0, 0, 0.55);
     --muted: #9aa0aa;
     --trace-name: rgba(250, 204, 21, 0.25);
     --trace-def: rgba(250, 204, 21, 0.85);
@@ -320,7 +329,7 @@ body {
 /* a menu button's ▾ sits close to its label */
 .toolbar button .chevron {
   flex: none;
-  margin: var(--space-05) calc(-1 * var(--space-05)) 0 calc(-1 * var(--space-05));
+  margin: 1px calc(-1 * var(--space-05)) 0 0;
 }
 
 /* one family: every control in the toolbar has the usual height and corners (.toolbar button),
@@ -561,7 +570,7 @@ body {
   padding: 3px;
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-menu);
-  background: var(--chrome);
+  background: var(--raised);
   box-shadow: var(--shadow-menu);
   color: var(--chrome-ink);
   font:
@@ -1651,7 +1660,7 @@ ms.str {
   padding: 4px;
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-menu);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-menu);
   font:
@@ -1825,12 +1834,18 @@ ms.str {
   padding: var(--space-05) 0;
 }
 
+/* a row with many colours: smaller dots, still round */
+.mark-swatches .fb-swatch.big {
+  height: auto;
+  aspect-ratio: 1;
+}
+
 .fb-swatch.none {
   background: linear-gradient(
     to top right,
-    #fff calc(50% - 1px),
-    #c62828 calc(50% - 1px) calc(50% + 1px),
-    #fff calc(50% + 1px)
+    #fff calc(50% - 0.75px),
+    #8a8d94 calc(50% - 0.75px) calc(50% + 0.75px),
+    #fff calc(50% + 0.75px)
   );
 }
 
@@ -1838,8 +1853,8 @@ ms.str {
 .hf-swatches [aria-checked="true"],
 .mark-swatches [aria-checked="true"] {
   box-shadow:
-    0 0 0 2px var(--chrome),
-    0 0 0 3.5px var(--accent);
+    0 0 0 2px var(--swatch-ground, var(--chrome)),
+    0 0 0 4px var(--accent);
 }
 
 /* ---------------------------------------------------------------- printing */
@@ -2036,9 +2051,9 @@ ms.str {
   padding: 0 var(--space-05);
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-panel);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-bar);
   white-space: nowrap;
   transform: translateX(-50%);
   transition:
@@ -2065,12 +2080,6 @@ ms.str {
   transform-origin: bottom left;
 }
 
-@media (prefers-color-scheme: dark) {
-  .formatbar {
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
-  }
-}
-
 .fb-btn {
   display: inline-flex;
   align-items: center;
@@ -2086,8 +2095,8 @@ ms.str {
   font: var(--text-body) / var(--line-body) var(--font-ui);
 }
 
-.fb-btn:hover:not(:disabled) {
-  background: var(--button-hover);
+.fb-btn:hover:not(:disabled, .on) {
+  background: var(--row-active);
 }
 
 .fb-btn.on {
@@ -2107,7 +2116,6 @@ ms.str {
 .fb-select {
   min-width: 56px;
   padding: 0 var(--space-2);
-  background: var(--button);
 }
 
 .fb-style {
@@ -2211,7 +2219,7 @@ ms.str {
   flex-direction: column;
   padding: var(--space-1);
   border-radius: var(--radius-menu);
-  background: var(--chrome);
+  background: var(--raised);
   border: 1px solid var(--chrome-border);
   box-shadow: var(--shadow-menu);
 }
@@ -2227,8 +2235,7 @@ ms.str {
 }
 
 .fb-item:hover {
-  background: var(--accent);
-  color: #fff;
+  background: var(--row-active);
 }
 
 .fb-item.on {
@@ -2306,6 +2313,7 @@ ms.str {
   width: var(--control-s);
   height: var(--control-s);
   padding: 0;
+  border-radius: 50%;
 }
 
 /* ================================================================ rich text */
@@ -2454,6 +2462,12 @@ ms.str {
   gap: 6px;
   padding: 1.5px 0;
   cursor: pointer;
+}
+
+/* a fraction in a row is drawn a little smaller, in the room it had, so that it stands clear of the
+   next row's: the list keeps its height, and what is under it on the page its place */
+:is(.checks-summary, .inputs-summary) .contents-label mfrac {
+  transform: scale(0.88);
 }
 
 .contents-row:hover .contents-label {
@@ -2645,16 +2659,23 @@ ms.str {
 .insp-body {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-1) var(--space-4) var(--space-6);
+  padding: 0 var(--space-4) var(--space-6);
 }
 
 .insp-section {
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--chrome-border);
+  padding: var(--space-4) 0;
+}
+
+.insp-section + .insp-section {
+  border-top: 1px solid var(--chrome-border);
+}
+
+.insp-section > :last-child {
+  margin-bottom: 0;
 }
 
 .insp-section h3 {
-  margin: 0 0 var(--space-2);
+  margin: 0 0 var(--space-3);
   color: var(--chrome-ink);
   font-size: var(--text-body);
   font-weight: 600;
@@ -2664,7 +2685,7 @@ ms.str {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
   min-width: 0;
   flex: 1;
 }
@@ -2724,7 +2745,7 @@ ms.str {
   gap: var(--space-2);
   font-size: var(--text-body);
   min-height: var(--control-s);
-  margin: 0 0 var(--space-1);
+  margin: 0 0 var(--space-2);
 }
 
 /* ================================================================ select and checkbox (controls.tsx) */
@@ -2775,7 +2796,7 @@ ms.str {
   padding: var(--space-1);
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-menu);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-menu);
   font: var(--text-body) / var(--line-body) var(--font-ui);
@@ -2790,8 +2811,7 @@ ms.str {
 }
 
 .select-option[data-active="true"] {
-  background: var(--accent);
-  color: #fff;
+  background: var(--row-active);
 }
 
 .select-option[aria-selected="true"]::before {
@@ -2855,26 +2875,59 @@ input[type="checkbox"]:disabled {
     border-color: HighlightText;
   }
 
-  .select-option[data-active="true"] {
-    background: Highlight;
-    color: HighlightText;
+  .select-option[data-active="true"],
+  .cm-item:is(:hover, .open, :focus-visible):not(:disabled),
+  .completion-item.on,
+  .palette-item.active,
+  .choice-option.on,
+  .nb-move-list li.active,
+  .history-item[aria-current],
+  .fb-item:hover {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 
-.insp-setup .insp-link {
-  margin: calc(-1 * var(--space-1)) 0;
-  padding: var(--space-1) 0;
-  color: var(--chrome-ink);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
+/* the dialogs about the whole document: a row each, as in a list */
 .insp-setup {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-2) 0;
+}
+
+.insp-setup::before {
+  content: "";
+  height: 1px;
+  margin: 0 var(--space-2) var(--space-2);
+  background: var(--chrome-border);
+}
+
+.insp-go {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-3);
+  min-height: var(--control-l);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.insp-go:hover {
+  background: var(--button-hover);
+}
+
+.insp-go svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.insp-go svg:last-child {
+  margin-left: auto;
 }
 
 /* one line of the document's summary: what, and how it stands; a button when it leads somewhere */
@@ -2908,7 +2961,7 @@ button.insp-stat:hover {
 }
 
 .insp-empty {
-  margin-top: var(--space-4);
+  margin: var(--space-3) 0 var(--space-4);
   color: var(--muted);
   line-height: 1.5;
 }
@@ -2978,18 +3031,9 @@ button.insp-stat:hover {
   overflow-y: auto;
   padding: var(--space-1);
   border-radius: var(--radius-menu);
-  background: rgba(246, 246, 248, 0.97);
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: var(--raised);
+  border: 1px solid var(--chrome-border);
   box-shadow: var(--shadow-menu);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
-}
-
-@media (prefers-color-scheme: dark) {
-  .context-menu {
-    background: rgba(44, 45, 50, 0.97);
-    border-color: rgba(255, 255, 255, 0.1);
-  }
 }
 
 .cm-item {
@@ -3009,12 +3053,7 @@ button.insp-stat:hover {
 
 .cm-item:hover:not(:disabled),
 .cm-item.open:not(:disabled) {
-  background: var(--accent);
-  color: #fff;
-}
-
-.cm-item.open .cm-shortcut {
-  color: rgba(255, 255, 255, 0.8);
+  background: var(--row-active);
 }
 
 .cm-item:disabled {
@@ -3090,26 +3129,20 @@ button.insp-stat:hover {
 .cm-dot.checked {
   box-shadow:
     inset 0 0 0 1px rgba(0, 0, 0, 0.35),
-    0 0 0 2px var(--menu-bg, #f6f6f8),
+    0 0 0 2px var(--raised),
     0 0 0 4px var(--chrome-ink);
 }
 
 .cm-dot.none.checked {
   box-shadow:
     inset 0 0 0 1.5px var(--muted),
-    0 0 0 2px var(--menu-bg, #f6f6f8),
+    0 0 0 2px var(--raised),
     0 0 0 4px var(--chrome-ink);
 }
 
 .cm-dot:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-}
-
-@media (prefers-color-scheme: dark) {
-  .cm-dot {
-    --menu-bg: #2c2d32;
-  }
 }
 
 /* a check's verdict in the checks menu (App.tsx) */
@@ -3145,10 +3178,6 @@ button.insp-stat:hover {
 .cm-sub {
   display: block;
   margin-right: calc(-1 * var(--space-1));
-}
-
-.cm-item:hover .cm-shortcut {
-  color: rgba(255, 255, 255, 0.8);
 }
 
 .cm-sep {
@@ -3195,8 +3224,6 @@ button.insp-stat:hover {
 .fb-select {
   gap: var(--space-1);
   background: transparent;
-  border: 1px solid var(--chrome-border);
-  height: var(--control-s);
 }
 
 .fb-select.on {
@@ -3329,7 +3356,7 @@ button.insp-stat:hover {
   gap: var(--space-05);
   margin: 0 calc(-1 * var(--space-3)) var(--space-2);
   padding: var(--space-2) var(--space-3) var(--space-1);
-  background: var(--chrome);
+  background: var(--raised);
   border-bottom: 1px solid var(--chrome-border);
 }
 
@@ -3398,7 +3425,7 @@ button.insp-stat:hover {
   min-width: 200px;
   padding: var(--space-1);
   border-radius: var(--radius-menu);
-  background: var(--chrome);
+  background: var(--raised);
   border: 1px solid var(--chrome-border);
   box-shadow: var(--shadow-menu);
   animation: pop-in var(--fast) ease-out;
@@ -3406,10 +3433,11 @@ button.insp-stat:hover {
 
 .completion-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   width: 100%;
-  padding: var(--space-1) var(--space-2);
+  min-height: var(--control-m);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-s);
   background: none;
@@ -3419,8 +3447,7 @@ button.insp-stat:hover {
 }
 
 .completion-item.on {
-  background: var(--accent);
-  color: #fff;
+  background: var(--row-active);
 }
 
 .completion-glyph {
@@ -3430,14 +3457,14 @@ button.insp-stat:hover {
 }
 
 .completion-name {
-  flex: 1;
+  color: var(--chrome-ink);
   font: var(--text-small) var(--mono);
-  opacity: 0.85;
+  white-space: nowrap;
 }
 
 .completion-note {
   font-size: var(--text-caption);
-  opacity: 0.6;
+  color: var(--muted);
 }
 
 /* ================================================================ names: constants, tooltips */
@@ -3535,7 +3562,7 @@ button.insp-stat:hover {
   overflow: hidden;
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-dialog);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-dialog);
   font: var(--text-body) / var(--line-body) var(--font-ui);
@@ -3546,7 +3573,7 @@ button.insp-stat:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-3) var(--space-4) var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--chrome-border);
 }
 
@@ -3634,6 +3661,7 @@ button.insp-stat:hover {
   padding: var(--space-3) var(--space-2);
   overflow: auto;
   border-right: 1px solid var(--chrome-border);
+  background: var(--chrome);
 }
 
 .pane-tab {
@@ -3677,14 +3705,34 @@ button.insp-stat:hover {
 }
 
 .pane-title {
-  margin: 0 0 var(--space-3);
+  margin: 0 0 var(--space-4);
   font-size: var(--text-title);
   font-weight: 600;
   line-height: var(--line-title);
 }
 
 .pane-body .insp-field {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+/* a run of checkboxes is one group; what follows it starts another */
+.pane-body .insp-check {
+  margin-bottom: var(--space-1);
+}
+
+.pane-body .insp-check + :is(.insp-field, .insp-row, .key-row) {
+  margin-top: var(--space-4);
+}
+
+/* a note belongs to the control over it */
+.pane-body :is(.insp-field, .insp-row) + :is(.settings-note, .insp-hint) {
+  margin-top: calc(-1 * var(--space-2));
+  margin-bottom: var(--space-4);
+}
+
+.pane-body .insp-check + .settings-note {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-6);
 }
 
 .pane-end {
@@ -3774,8 +3822,7 @@ button.insp-stat:hover {
 }
 
 .history-item[aria-current] {
-  background: var(--accent);
-  color: #fff;
+  background: var(--row-active);
 }
 
 .history-name {
@@ -3827,7 +3874,7 @@ button.insp-stat:hover {
   z-index: 1;
   margin: calc(-1 * var(--space-4)) 0 0;
   padding: var(--space-4) 0 var(--space-3);
-  background: var(--chrome);
+  background: var(--raised);
 }
 
 .key-head {
@@ -3835,7 +3882,7 @@ button.insp-stat:hover {
   top: calc(var(--line-title) + var(--space-3));
   z-index: 1;
   margin-bottom: var(--space-3);
-  background: var(--chrome);
+  background: var(--raised);
 }
 
 /* the rows fade out as they go under the search */
@@ -4166,8 +4213,8 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 .review-body h3 {
-  margin: var(--space-4) 0 var(--space-1);
-  font-size: var(--text-small);
+  margin: var(--space-6) 0 var(--space-1);
+  font-size: var(--text-body);
   font-weight: 600;
 }
 
@@ -4414,7 +4461,7 @@ button.diff-row:hover {
   padding: var(--space-2) var(--space-2);
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-panel);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-menu);
   font: var(--text-small) / var(--line-small) var(--font-ui);
@@ -4855,14 +4902,23 @@ table.sheet.formatted tbody td.filled.filled {
   /* as wide as the table, which a long formula doesn't widen */
   width: 0;
   min-width: 100%;
+  height: 22px;
+  align-items: center;
   margin-bottom: 4px;
-  padding: 3px 8px;
+  padding: 0 8px;
   border: 1px solid #d7d9de;
   border-radius: 5px;
   background: #f6f7f9;
   color: #1f2328;
   font: 11px var(--mono);
   user-select: text;
+}
+
+/* the bar, the column letters and the row numbers hang outside the table, so that its cells stay
+   where they are on the page when it opens for editing; at the corner of the canvas, as far as there
+   is room for them (Region.tsx) */
+.region.editing:has(.sheet-bar) {
+  margin: calc(-1 * var(--hang-top, 44px)) 0 0 calc(-1 * var(--hang-left, 22px));
 }
 
 .sheet-ref {
@@ -4939,7 +4995,7 @@ table.sheet.formatted tbody td.filled.filled {
 
 /* File ▸ New from Template… */
 .settings.templates {
-  width: min(720px, calc(100vw - 32px));
+  width: min(760px, calc(100vw - 32px));
 }
 
 .settings.templates.saving {
@@ -4947,47 +5003,24 @@ table.sheet.formatted tbody td.filled.filled {
 }
 
 .templates-body {
-  padding: var(--space-3) var(--space-4) var(--space-4);
+  padding: var(--space-4) var(--space-6) var(--space-6);
 }
 
 .template-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--space-2);
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: var(--space-4) var(--space-4);
 }
 
 .template-card {
   position: relative;
   display: flex;
+  min-width: 0;
   flex-direction: column;
-  gap: var(--space-1);
-  min-height: 84px;
-  padding: var(--space-3);
-  border: 1px solid var(--chrome-border);
-  border-radius: var(--radius-l);
-  background: color-mix(in srgb, var(--button) 45%, transparent);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.template-card:hover:not(:disabled),
-.template-card.mine:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.template-card.mine {
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-2);
   padding: 0;
-}
-
-.template-open {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-3);
   border: 0;
   background: none;
   color: inherit;
@@ -4996,23 +5029,61 @@ table.sheet.formatted tbody td.filled.filled {
   cursor: pointer;
 }
 
-/* a template's first page beside its name, as on the Welcome screen (TemplatesDialog.tsx) */
-.template-card.with-thumb,
-.template-open.with-thumb {
-  flex-direction: row;
-  align-items: flex-start;
-  gap: var(--space-3);
+.template-open {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-l);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* a template's first page, on a table of its own: the top of the sheet, as it lies there */
+.template-stage {
+  display: flex;
+  justify-content: center;
+  height: 144px;
+  padding-top: var(--space-4);
+  overflow: hidden;
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--radius-l);
+  background: var(--chrome);
+  transition:
+    border-color var(--fast) ease,
+    background-color var(--fast) ease;
+}
+
+.template-stage .welcome-thumb {
+  margin: 0;
+  box-shadow: var(--shadow-bar);
+  transition: transform var(--slow) var(--ease-out);
+}
+
+.template-stage .welcome-thumb.blank {
+  width: 112px;
+  height: 158px;
+}
+
+:is(.template-card, .template-open):hover:not(:disabled) .template-stage {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+:is(.template-card, .template-open):hover:not(:disabled) .welcome-thumb {
+  transform: translateY(calc(-1 * var(--space-1)));
 }
 
 .template-text {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: var(--space-1);
-}
-
-.with-thumb .welcome-thumb {
-  flex: none;
+  gap: var(--space-05);
 }
 
 /* an action written as a link, inside a sentence (Save this document as a template…) */
@@ -5042,19 +5113,20 @@ table.sheet.formatted tbody td.filled.filled {
   place-items: center;
   padding: 0;
   position: absolute;
-  top: var(--space-1);
-  right: var(--space-1);
+  top: var(--space-2);
+  right: var(--space-2);
   width: var(--control-s);
   height: var(--control-s);
   border: 0;
   border-radius: var(--radius-m);
-  background: none;
+  background: var(--raised);
   color: var(--muted);
   font-size: var(--text-caption);
   opacity: 0;
 }
 
-.template-card.mine:hover .template-delete {
+.template-card.mine:hover .template-delete,
+.template-delete:focus-visible {
   opacity: 1;
 }
 
@@ -5064,7 +5136,7 @@ table.sheet.formatted tbody td.filled.filled {
 }
 
 .templates-heading {
-  margin: var(--space-4) 0 var(--space-2);
+  margin: var(--space-6) 0 var(--space-3);
   color: var(--chrome-ink);
   font-size: var(--text-body);
   font-weight: 600;
@@ -5133,8 +5205,14 @@ table.sheet.formatted tbody td.filled.filled {
   flex: none;
 }
 
-.fb-slot + .fb-slot {
-  border-left: 1px solid var(--chrome-border);
+/* a short line between groups, not a wall */
+.fb-slot + .fb-slot::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  background: var(--chrome-border);
 }
 
 .formatbar > .fb-dropdown {
@@ -5319,6 +5397,13 @@ table.sheet.formatted tbody td.filled.filled {
   font-variant-numeric: tabular-nums;
 }
 
+/* what a `\name` does, or a structure's name */
+.completion-about {
+  flex: 1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 /* a unit's name beside the result in it, muted */
 .completion-detail {
   margin-left: auto;
@@ -5326,11 +5411,6 @@ table.sheet.formatted tbody td.filled.filled {
   color: var(--muted);
   font: var(--text-caption) / var(--line-caption) var(--font-ui);
   white-space: nowrap;
-}
-
-.completion-item.on .completion-detail {
-  color: inherit;
-  opacity: 0.85;
 }
 
 .completion.units {
@@ -5408,15 +5488,7 @@ table.sheet.formatted tbody td.filled.filled {
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
-  opacity: 0.75;
-}
-
-.completion-item.on .kind-glyph,
-.completion-item.on .completion-preview,
-.completion-item.on .u,
-.completion-item.on .k {
-  color: inherit;
-  opacity: 1;
+  color: var(--muted);
 }
 
 /* ⌘K command palette */
@@ -5432,8 +5504,8 @@ table.sheet.formatted tbody td.filled.filled {
   max-height: 60vh;
   overflow: hidden;
   border: 1px solid var(--chrome-border);
-  border-radius: var(--radius-panel);
-  background: var(--chrome);
+  border-radius: var(--radius-dialog);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-dialog);
   font: var(--text-body) / var(--line-body) var(--font-ui);
@@ -5501,12 +5573,11 @@ table.sheet.formatted tbody td.filled.filled {
 }
 
 .palette-item.active .palette-icon {
-  color: #fff;
+  color: var(--accent-text);
 }
 
 .palette-item.active {
-  background: var(--accent);
-  color: #fff;
+  background: var(--row-active);
 }
 
 .palette-label {
@@ -5528,10 +5599,6 @@ table.sheet.formatted tbody td.filled.filled {
   display: grid;
   flex: none;
   place-items: center;
-}
-
-.palette-item.active .palette-hint {
-  color: rgba(255, 255, 255, 0.8);
 }
 
 .palette-empty {
@@ -5857,7 +5924,7 @@ a.xref-missing {
   padding: var(--space-2) var(--space-3) var(--space-2);
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-panel);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-dialog);
   font: var(--text-small) / var(--line-small) var(--font-ui);
@@ -5897,7 +5964,7 @@ a.xref-missing {
   padding: 8px 12px 10px;
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-panel);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-dialog);
   font:
@@ -5929,8 +5996,12 @@ a.xref-missing {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) 0;
-  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  width: calc(100% + 2 * var(--space-2));
+  min-height: var(--control-m);
+  margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-m);
+  text-align: left;
   border: 0;
   background: none;
   color: inherit;
@@ -5940,12 +6011,26 @@ a.xref-missing {
   cursor: pointer;
 }
 
+/* a label sits closer to its own field than to the checkbox over it */
+.insp-check + :is(.insp-field, .insp-row) {
+  margin-top: var(--space-3);
+}
+
+.insp-disclosure:hover {
+  background: var(--button-hover);
+}
+
+.insp-disclosure .insp-chevron {
+  margin-left: auto;
+  color: var(--muted);
+}
+
 .insp-position h3 {
   margin-bottom: 0;
 }
 
 .insp-position h3 + div {
-  margin-top: var(--space-2);
+  margin-top: var(--space-4);
 }
 
 /* what can be double-clicked on a plot or caption shows it */
@@ -6180,7 +6265,7 @@ a.xref-missing {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-panel);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-dialog);
   font: var(--text-body) / var(--line-body) var(--font-ui);
@@ -6224,7 +6309,7 @@ a.xref-missing {
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-xl);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
   font: var(--text-small) / var(--line-small) var(--font-ui);
@@ -6294,7 +6379,7 @@ a.xref-missing {
   overflow-y: auto;
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-dialog);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-dialog);
   font: var(--text-body) / var(--line-body) var(--font-ui);
@@ -6360,8 +6445,7 @@ a.xref-missing {
 
 .welcome-item:hover,
 .welcome-item:focus-visible {
-  border-color: var(--chrome-border);
-  background: var(--button-hover);
+  background: var(--row-active);
   outline: none;
 }
 
@@ -6504,7 +6588,7 @@ a.xref-missing {
   width: auto;
   min-width: 0;
   margin-left: var(--space-2);
-  background: var(--button);
+  background: none;
   color: var(--chrome-ink);
 }
 
@@ -6783,7 +6867,7 @@ a.xref-missing {
   overflow: hidden;
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-menu);
-  background: var(--chrome);
+  background: var(--raised);
   box-shadow: var(--shadow-menu);
   color: var(--chrome-ink);
   font: var(--text-body) / var(--line-body) var(--font-ui);
@@ -6818,10 +6902,6 @@ a.xref-missing {
   color: var(--chrome-ink);
   font: inherit;
   font-size: var(--text-body);
-}
-
-.choice-search:focus-within {
-  box-shadow: inset 0 -2px 0 var(--focus-ring);
 }
 
 .choice-search input::placeholder {
@@ -6904,18 +6984,7 @@ a.xref-missing {
 }
 
 .choice-option.on {
-  background: var(--accent);
-  color: #fff;
-}
-
-.choice-option.on .choice-cell,
-.choice-option.on .choice-check,
-.choice-option.on .u {
-  color: rgba(255, 255, 255, 0.92);
-}
-
-.choice-option.on mark {
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--row-active);
 }
 
 .choice-none {
@@ -6949,10 +7018,6 @@ a.xref-missing {
   overflow: hidden;
   color: var(--muted);
   text-overflow: ellipsis;
-}
-
-.choice-option.on .choice-source-about {
-  color: rgba(255, 255, 255, 0.92);
 }
 
 .choice-wrong {
@@ -7352,19 +7417,14 @@ input[type="radio"]:focus-visible,
   outline-offset: 0;
 }
 
-/* the palette's search row, icon and all, shows the focus */
+/* the palette is its search field: the caret shows the focus, and the chosen row what Enter does */
 .palette-input:focus-visible {
   outline: none;
 }
 
-.palette-search:focus-within {
-  box-shadow: inset 0 -2px 0 var(--focus-ring);
-}
-
 /* menu items and gallery tiles look chosen when focused, as when hovered */
 .cm-item:focus-visible:not(:disabled) {
-  background: var(--accent);
-  color: #fff;
+  background: var(--row-active);
   outline-offset: -2px;
 }
 
@@ -7399,13 +7459,8 @@ input[type="radio"]:focus-visible,
 }
 
 .fb-btn.on,
-.gallery-tabs button.on,
-.ref-style.on {
+.gallery-tabs button.on {
   color: var(--accent-text);
-}
-
-.palette-item.active .palette-hint {
-  color: #fff;
 }
 
 /* units in the Symbols gallery sit on the dark window, not on paper */
@@ -7447,7 +7502,12 @@ input[type="radio"]:focus-visible,
 
   .fb-btn,
   .toolbar button,
-  .insp-input {
+  .insp-input,
+  .select-option[data-active="true"],
+  .cm-item:is(:hover, .open):not(:disabled),
+  .completion-item.on,
+  .palette-item.active,
+  .choice-option.on {
     box-shadow: inset 0 0 0 1px var(--chrome-border);
   }
 }
@@ -8246,14 +8306,7 @@ body.nb-dragging * {
 }
 
 .nb-move-list li.active {
-  background: var(--accent);
-  color: #fff;
-}
-
-.nb-move-list li.active .nb-move-path,
-.nb-move-list li.active .nb-move-here,
-.nb-move-list li.active .nb-move-book {
-  color: rgba(255, 255, 255, 0.82);
+  background: var(--row-active);
 }
 
 .nb-move-list li.here {
@@ -8904,7 +8957,7 @@ body.resizing-sidebar {
   width: 100%;
   padding: var(--space-4) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-dialog);
 }
@@ -9005,7 +9058,7 @@ body.resizing-sidebar {
 /* a check in the checks menu, typeset as on the page: the row grows to its fractions */
 .cm-item:has(.cm-math) {
   height: auto;
-  min-height: 24px;
+  min-height: var(--control-m);
   padding-block: var(--space-1);
 }
 
@@ -9014,11 +9067,8 @@ body.resizing-sidebar {
 }
 
 .cm-note {
+  margin-left: var(--space-2);
   color: var(--muted);
-}
-
-.cm-note::before {
-  content: " — ";
 }
 
 @media (max-width: 640px) and (pointer: coarse) {
@@ -9164,7 +9214,7 @@ body.resizing-sidebar {
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
   border: 1px solid var(--chrome-border);
   border-radius: var(--radius-l);
-  background: var(--chrome);
+  background: var(--raised);
   color: var(--chrome-ink);
   box-shadow: var(--shadow-dialog);
   font: var(--text-body) / var(--line-body) var(--font-ui);

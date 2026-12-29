@@ -1642,6 +1642,9 @@ export function RegionBox(props: RegionProps) {
         "font-size":
           r().kind === "math" || r().kind === "choice" ? pt(r().style?.size, mathSize(state.doc)) : undefined,
         "clip-path": clip(),
+        // on the canvas nothing can be seen far above or left of its start
+        "--hang-top": isPageView() || r().kind !== "table" ? undefined : `${Math.min(44, placed().top + 20)}px`,
+        "--hang-left": isPageView() || r().kind !== "table" ? undefined : `${Math.min(22, placed().left + 40)}px`,
         "--highlight": highlightColor(r().background),
         ...printedHeight(),
       }}
