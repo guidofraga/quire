@@ -21,6 +21,24 @@ test.beforeEach(async ({ page }) => {
   await page.getByRole("button", { name: /Blank document/ }).click();
 });
 
+test("the sidebar and the Inspector are found by where they are", async ({ page }) => {
+  const dialog = await keyboard(page);
+  const search = dialog.getByRole("searchbox", { name: "Search, or press a shortcut" });
+  await search.fill("right");
+  await expect(row(page, "toggle_inspector")).toBeVisible();
+  await expect(row(page, "toggle_sidebar")).toHaveCount(0);
+  await search.fill("left");
+  await expect(row(page, "toggle_sidebar")).toBeVisible();
+  await expect(row(page, "toggle_inspector")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.keyboard.press("Meta+k");
+  await page.keyboard.type("right sidebar");
+  await expect(page.getByRole("option").first()).toHaveAccessibleName(/Show or Hide Inspector/);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".inspector")).toBeVisible();
+});
+
 test("a command without a shortcut gets one, by keyboard, and keeps it", async ({ page }) => {
   const dialog = await keyboard(page);
   await dialog.getByRole("searchbox", { name: "Search, or press a shortcut" }).fill("solve");

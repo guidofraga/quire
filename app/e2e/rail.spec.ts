@@ -2,12 +2,14 @@
 // in the order they like.
 import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
+import { pane } from "./pane";
 
 const strip = (page: Page) => page.getByRole("toolbar", { name: "Panels" });
 const icon = (page: Page, name: string | RegExp) => strip(page).getByRole("button", { name });
 const order = (page: Page) =>
   page.locator(".rail [data-panel]").evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.panel));
-const mod = process.platform === "darwin" ? "Meta" : "Control";
+// the test browser says it is a Mac, also on the Linux CI
+const mod = "Meta";
 
 async function openBeam(page: Page) {
   await page.goto("/");
@@ -97,6 +99,16 @@ test("the strip can be put away, and its panels still open and close", async ({ 
   await page.keyboard.type("panel icons");
   await page.keyboard.press("Enter");
   await expect(strip(page)).toBeVisible();
+  // and from Settings ▸ Appearance
+  await page.keyboard.press(`${mod}+,`);
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await pane(dialog, "Appearance");
+  const option = dialog.getByRole("checkbox", { name: "Panel icons at the left of the window" });
+  await expect(option).toBeChecked();
+  await option.click();
+  await expect(page.locator(".rail")).toHaveClass(/collapsed/);
+  await option.click();
+  await expect(page.locator(".rail")).not.toHaveClass(/collapsed/);
 });
 
 test("a failing check shows on its icon, and its panel can show only those", async ({ page }) => {

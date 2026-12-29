@@ -1,7 +1,7 @@
 // Settings ▸ Keyboard: every command with its keys, to find, change, take away and put back.
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { isMac, isTauri } from "./api";
-import { KEYED_COMMANDS } from "./commandList";
+import { KEYED_COMMANDS, OTHER_WORDS } from "./commandList";
 import { AREAS, type Command } from "./commands";
 import { fold } from "./fold";
 import {
@@ -108,7 +108,8 @@ export function KeyboardPane() {
     const words = fold(query()).split(/\s+/).filter(Boolean);
     const found = (c: Command) => {
       if (keys) return allKeys(c.id).some((k) => hasKeys(k, keys)) || runs(keys) === c.id;
-      const text = fold(`${label(c)} ${render(en.messages[c.label], undefined, "en")} ${typedKeys(c.id)}`);
+      const also = OTHER_WORDS[c.id] ? t(OTHER_WORDS[c.id]) : "";
+      const text = fold(`${label(c)} ${render(en.messages[c.label], undefined, "en")} ${also} ${typedKeys(c.id)}`);
       return words.every((w) => text.includes(w));
     };
     return KEYED_COMMANDS.filter((c) => c.id === changed() || (found(c) && FILTERS[filter()](c.id)));

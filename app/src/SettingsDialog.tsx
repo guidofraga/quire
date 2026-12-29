@@ -19,6 +19,7 @@ import {
   type Theme,
 } from "./settings";
 import { Icon } from "./icons";
+import { railOpen, setRailOpen } from "./notebook";
 import { languages, loadAllLanguages, systemLocale, t } from "./i18n";
 
 const PAPERS: [string, string][] = ["A4", "A3", "A5", "Letter", "Legal"].map((p) => [p, p]);
@@ -69,7 +70,7 @@ function Dialog() {
               onChange={(v) => setPref("uiLang", v)}
             />
           </Field>
-          <button class="insp-button pane-end" onClick={resetPrefs}>
+          <button class="insp-button pane-end" onClick={() => (resetPrefs(), setRailOpen(true))}>
             {t("settings.restoreDefaults")}
           </button>
         </>
@@ -108,6 +109,7 @@ function Dialog() {
             />
           </Field>
           <Check checked={prefs.pageBreaks} label={t("settings.pageGuides")} onChange={toggle("pageBreaks")} />
+          <Check checked={railOpen()} label={t("settings.panelIcons")} onChange={setRailOpen} />
         </>
       ),
     },

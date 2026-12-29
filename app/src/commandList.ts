@@ -74,7 +74,7 @@ export const COMMANDS: Command[] = [
     ["show_figures", "command.show_figures", "picture"],
     ["show_checks", "command.show_checks", "checklist"],
     ["show_variables", "command.show_variables", "xValue"],
-    ["toggle_inspector", "native.toggle_inspector", "inspector"],
+    ["toggle_inspector", "command.toggle_inspector", "inspector"],
     ["focus_mode", "native.focus_mode", "expand"],
     ["region_properties", "command.region_properties", "inspector"],
     ["zoom_in", "native.zoom_in", "zoomIn"],
@@ -103,6 +103,12 @@ export const COMMANDS: Command[] = [
 /** ⌘N: a new note in a notebook, else a new document (where New Document is then the same). */
 export const [NEW_NOTE] = area("Notebook", [["new", "native.new", "note"]]);
 export const [NEW_DOC] = area("File", [["new", "command.new_document", "newDoc"]]);
+
+/** Other words for a command, for who looks for it by where it is and not by its name. */
+export const OTHER_WORDS: Record<string, Key> = {
+  toggle_sidebar: "command.words.sidebar",
+  toggle_inspector: "command.words.inspector",
+};
 
 /** Commands that need files on disk: notebooks and templates of your own. */
 export const WEB_HIDDEN = new Set([

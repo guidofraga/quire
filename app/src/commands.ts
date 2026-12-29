@@ -20,6 +20,8 @@ export interface Item {
   label: string;
   /** The label in English too, so English words find a command in any language. */
   english?: string;
+  /** Other words people look for it by, separated by commas (`OTHER_WORDS`). */
+  also?: string;
   /** Shortcut or what kind of item this is, shown on the right. */
   hint: string;
   group: Group;
@@ -87,11 +89,14 @@ export function score(label: string, query: string): number | null {
   return i === query.length ? 3 : null;
 }
 
-/** How well an item matches: by its label or its English label, whichever is better. */
+/** How well an item matches: by its label, its English label or its other words, whichever is best. */
 function matchItem(it: Item, query: string): number | null {
   const a = score(it.label, query);
   const b = it.english && it.english !== it.label ? score(it.english, query) : null;
-  return a === null ? b : b === null ? a : Math.min(a, b);
+  // whole words only: letters in order would find anything here
+  const c = it.also ? score(it.also, query) : null;
+  const best = Math.min(a ?? Infinity, b ?? Infinity, c === null || c > 1 ? Infinity : 1);
+  return best === Infinity ? null : best;
 }
 
 export interface Section {
