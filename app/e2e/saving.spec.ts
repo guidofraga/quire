@@ -13,7 +13,8 @@ test.beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "quire-save-e2e-"));
 });
 
-test.afterEach(() => rmSync(dir, { recursive: true, force: true }));
+// the app may still be writing the last note as the test ends
+test.afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 
 const saved = (bundle: string) => documentJson(bundle);
 

@@ -1,4 +1,5 @@
 // Vertical rhythm: lines are spaced by their real height, and a line that grows pushes what is below.
+import { idle } from "./idle";
 import { expect, type Page, test } from "./test";
 import { classicMath } from "./prefs";
 
@@ -191,6 +192,8 @@ test("typing in a line doesn't move the lines around it", async ({ page }) => {
   let typed = "b:=a+1";
   await page.keyboard.type(typed);
   await expect(input).toHaveValue(typed);
+  // measured once the lines have their results, and so their heights
+  await idle(page);
   const start = await where();
   // each keystroke is evaluated; the half-typed `b:=a+1/zz` is an error, held back while typing
   for (const key of ["/", "z", "z", "/", "a"]) {
