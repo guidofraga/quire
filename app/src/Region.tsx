@@ -915,9 +915,11 @@ function CheckRow(props: { list: Region; c: Check; start: number }) {
   });
   return (
     <div class="contents-row" data-ref={props.c.id} {...goesTo(() => props.c.id)} title={t("region.goTo")}>
-      <span class="checks-mark" classList={{ pass: props.c.pass, fail: !props.c.pass }}>
-        {props.c.pass ? "✓" : "✗"}
-      </span>
+      <Show when={props.list.marks !== false}>
+        <span class="checks-mark" classList={{ pass: props.c.pass, fail: !props.c.pass }}>
+          {props.c.pass ? "✓" : "✗"}
+        </span>
+      </Show>
       <span class="contents-label" innerHTML={label()} />
       <span class="contents-dots" classList={{ bare: !listsPages(props.list) }} />
       <Show when={props.c.math === undefined ? undefined : shownUtilisation(props.c.math)}>

@@ -1261,6 +1261,11 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                 </Show>
                 <Show when={r().of === "checks"}>
                   <Check
+                    checked={r().marks !== false}
+                    label={t("inspector.listMarks")}
+                    onChange={(on) => updateRegion(r().id, { marks: on ? undefined : false })}
+                  />
+                  <Check
                     checked={r().total !== false}
                     label={t("inspector.listTotal")}
                     onChange={(on) => updateRegion(r().id, { total: on ? undefined : false })}

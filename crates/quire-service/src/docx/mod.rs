@@ -1777,7 +1777,8 @@ impl<'a> Writer<'a> {
         }
         if of == "checks" {
             let total = r.extra.get("total").and_then(Json::as_bool) != Some(false);
-            out.extend(self.checks_list(ind, tab, pages, total));
+            let marks = r.extra.get("marks").and_then(Json::as_bool) != Some(false);
+            out.extend(self.checks_list(ind, tab, pages, total, marks));
             return out;
         }
         if of == "inputs" {
@@ -1962,7 +1963,7 @@ impl<'a> Writer<'a> {
     }
 
     /// Insert ▸ Summary of Checks: every check with ✓ or ✗, as written now.
-    fn checks_list(&mut self, ind: i64, tab: i64, pages: bool, total: bool) -> Vec<Block> {
+    fn checks_list(&mut self, ind: i64, tab: i64, pages: bool, total: bool, marks: bool) -> Vec<Block> {
         let mut rows: Vec<(String, String, bool, String)> = Vec::new();
         let found = self.found.clone();
         for (id, at) in &found {
@@ -2064,7 +2065,11 @@ impl<'a> Writer<'a> {
                 color: Some(if pass { PASS_COLOR } else { FAIL_COLOR }.into()),
                 ..RPr::default()
             };
-            let mut c = mark.text(if pass { "✓\u{2002}" } else { "✗\u{2002}" });
+            let mut c = match (marks, pass) {
+                (false, _) => String::new(),
+                (true, true) => mark.text("✓\u{2002}"),
+                (true, false) => mark.text("✗\u{2002}"),
+            };
             // a check line is bookmarked, and so is a table with a check in it
             if at == id {
                 c.push_str(&format!(

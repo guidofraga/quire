@@ -859,6 +859,9 @@ fn a_document_sets_or_leaves_out_the_words_it_prints_for_itself() -> TestResult 
         assert!(!has(&bare, gone), "{gone}: {bare:#?}");
     }
     assert!(bare.iter().any(|p| p.starts_with("✓\u{2002}")), "the list still says what passes: {bare:#?}");
+    let bare = paras(doc(none(), false, serde_json::json!({"marks": false})))?;
+    assert!(!has(&bare, "✓") && !has(&bare, "✗"), "{bare:#?}");
+    assert!(has(&bare, "1 de 2 não passam"), "{bare:#?}");
     Ok(())
 }
 

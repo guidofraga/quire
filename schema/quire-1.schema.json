@@ -113,7 +113,7 @@
             },
             "marks": {
               "type": "boolean",
-              "description": "false: checks don't show ✓ or ✗ beside them (the summary of checks does)."
+              "description": "false: checks don't show ✓ or ✗ beside them (the summary of checks has its own `marks`)."
             }
           }
         },
@@ -572,7 +572,8 @@
               "of": { "enum": ["headings", "figures", "tables", "checks", "inputs", "revisions"] },
               "title": { "$ref": "#/$defs/localized" },
               "pages": { "type": "boolean", "description": "false: without page numbers" },
-              "total": { "type": "boolean", "description": "Summary of checks; false: without \"All 8 checks pass\"" }
+              "total": { "type": "boolean", "description": "Summary of checks; false: without \"All 8 checks pass\"" },
+              "marks": { "type": "boolean", "description": "Summary of checks; false: without ✓ and ✗" }
             }
           }
         },

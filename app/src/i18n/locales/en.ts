@@ -1074,6 +1074,7 @@ const messages = {
   "inspector.groupDigits": "Group digits (12 500)",
   "inspector.checkMarks": "Show ✓ or ✗ beside each check",
   "inspector.listPages": "Show page numbers",
+  "inspector.listMarks": "Show ✓ and ✗",
   "inspector.listTotal": "Show the overall result",
   "words.title": "Automatic text",
   "words.about":

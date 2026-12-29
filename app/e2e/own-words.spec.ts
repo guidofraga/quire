@@ -42,7 +42,7 @@ test("the overall result of a summary is worded in the Inspector, emptied, and r
   await expect(field).toHaveValue("{f} of {n} failing");
 });
 
-test("a summary can go without its result, its title and its page numbers, and undo brings them back", async ({
+test("a summary can go without its result, its title, its page numbers and its marks, and undo brings them back", async ({
   page,
 }) => {
   await openBeam(page);
@@ -55,10 +55,15 @@ test("a summary can go without its result, its title and its page numbers, and u
   await inspector.getByLabel("Title").fill("");
   await inspector.getByLabel("Title").press("Enter");
   await expect(summary(page).locator(".contents-title")).toHaveCount(0);
+  await inspector.getByRole("checkbox", { name: "Show ✓ and ✗" }).uncheck();
+  await expect(summary(page).locator(".checks-mark")).toHaveCount(0);
   await expect(summary(page).locator(".contents-row")).toHaveCount(8);
-  for (let i = 0; i < 3; i++) await page.keyboard.press("Meta+z");
+  // those beside the checks themselves are another setting
+  await expect(page.locator(".check-badge")).toHaveCount(8);
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Meta+z");
   await expect(summary(page).locator(".checks-total")).toHaveText("1 of 8 failing");
   await expect(summary(page).locator(".contents-page")).toHaveCount(8);
+  await expect(summary(page).locator(".checks-mark")).toHaveCount(8);
 });
 
 test("Document Settings words the ✗ of a check, or hides the marks", async ({ page }) => {

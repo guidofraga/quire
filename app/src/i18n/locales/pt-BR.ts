@@ -1062,6 +1062,7 @@ export default {
     "inspector.groupDigits": "Agrupar dígitos (12 500)",
     "inspector.checkMarks": "Mostrar ✓ ou ✗ ao lado de cada verificação",
     "inspector.listPages": "Mostrar números de página",
+    "inspector.listMarks": "Mostrar ✓ e ✗",
     "inspector.listTotal": "Mostrar o resultado geral",
     "words.title": "Textos automáticos",
     "words.about":

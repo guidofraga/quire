@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { defaultWord, type DocWord, docWord, listTitle } from "./labels";
 import { loadDoc } from "./store";
 import type { Doc, Region } from "./types";
-import rust from "../../crates/quire-service/src/docx/mod.rs?raw";
+
+// the Word export's words are the page's, word for word
+const fs: { readFileSync(p: string, enc: string): string } = await import(/* @vite-ignore */ "node:" + "fs");
+const ROOT = decodeURIComponent(import.meta.url.replace(/^file:\/\//, "")).replace(/app\/src\/[^/]*$/, "");
+const rust = fs.readFileSync(`${ROOT}crates/quire-service/src/docx/mod.rs`, "utf8");
 
 const withLang = (lang?: string): Doc => ({
   format: "quire/1",
