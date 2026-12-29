@@ -1,5 +1,6 @@
 // The notebook sidebar: switch notebooks, search every note, and arrange sections and
 // notes by dragging, as in OneNote, Notion and Obsidian.
+import { dropAt } from "./Rail";
 import { ownKeys } from "./fieldKeys";
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
@@ -38,7 +39,10 @@ import {
   setQuery,
   setSidebarWidth,
   showPanel,
-  list,
+  below,
+  type Panel,
+  setSplitAt,
+  splitAt,
   panel,
   SIDEBAR_LEAST,
   SIDEBAR_MOST,
@@ -983,6 +987,54 @@ function NoNotebook() {
   );
 }
 
+/** The line between two panels: dragged, or moved with the arrows, it shares the height between them. */
+function PanelSplit() {
+  let line!: HTMLDivElement;
+  let stop: (() => void) | undefined;
+  onCleanup(() => stop?.());
+  const onDrag = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const box = line.closest(".sidebar")!.getBoundingClientRect();
+    const by = e.clientY - (box.top + box.height * splitAt());
+    const move = (m: PointerEvent) => setSplitAt((m.clientY - by - box.top) / box.height);
+    stop?.();
+    stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop!);
+      window.removeEventListener("pointercancel", stop!);
+      document.body.classList.remove("resizing-panels");
+      stop = undefined;
+    };
+    document.body.classList.add("resizing-panels");
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  };
+  return (
+    <div
+      ref={line}
+      class="sb-split"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label={t("sidebar.split")}
+      tabindex="0"
+      aria-valuenow={Math.round(splitAt() * 100)}
+      aria-valuemin={15}
+      aria-valuemax={85}
+      onPointerDown={onDrag}
+      onDblClick={() => setSplitAt(0.5)}
+      onKeyDown={(e) => {
+        const by = e.key === "ArrowDown" ? 0.05 : e.key === "ArrowUp" ? -0.05 : 0;
+        if (!by || e.metaKey || e.ctrlKey || e.altKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setSplitAt(splitAt() + by);
+      }}
+    />
+  );
+}
+
 export function Sidebar(props: { collapsed?: boolean }) {
   let tree: HTMLUListElement | undefined;
   const searching = () => nb.query.trim().length > 0;
@@ -1034,6 +1086,18 @@ export function Sidebar(props: { collapsed?: boolean }) {
 
   const count = createMemo(() => walk().filter((n) => n.kind === "note").length);
 
+  const shows = (p: Panel) => panel() === p || below() === p;
+  /** With two panels, each one's part of the height. */
+  const part = (p: Panel) =>
+    below() ? { "flex-grow": p === below() ? 1 - splitAt() : splitAt() } : { "flex-grow": undefined };
+  const ListPart = (own: { of: Panel | null }) => (
+    <Show when={own.of !== null && own.of !== "notebook" && live()}>
+      <div class="sb-part" data-shows={own.of!} style={part(own.of!)}>
+        <ListPanel list={own.of === null || own.of === "notebook" ? "headings" : own.of} />
+      </div>
+    </Show>
+  );
+
   return (
     <nav
       class="sidebar"
@@ -1044,16 +1108,20 @@ export function Sidebar(props: { collapsed?: boolean }) {
       inert={props.collapsed || undefined}
       style={{ width: `${sidebarWidth()}px`, "--sb-width": `${sidebarWidth()}px` }}
     >
-      <Show when={panel() !== "notebook" && live()}>
-        <ListPanel list={list()} />
+      <ListPart of={panel()} />
+      {/* in the order they are on screen, for the Tab key: the notes stand between the two lists */}
+      <Show when={below() === "notebook"}>
+        <PanelSplit />
       </Show>
-      <Show when={panel() === "notebook" && !nb.book}>
-        <NoNotebook />
+      <Show when={shows("notebook") && !nb.book}>
+        <div class="sb-part" data-shows="notebook" style={part("notebook")}>
+          <NoNotebook />
+        </div>
       </Show>
       {/* the notes stay while another panel shows, as they were left: scrolled, searched, picked */}
       <Show when={nb.book}>
         {(book) => (
-          <div class="sb-panel" hidden={panel() !== "notebook"}>
+          <div class="sb-part" data-shows="notebook" hidden={!shows("notebook")} style={part("notebook")}>
             <header class="sb-head">
               <button class="nb-switcher" onClick={openSwitcher} aria-haspopup="menu" title={book().path}>
                 <span class="nb-book-name">{book().name}</span>
@@ -1159,6 +1227,21 @@ export function Sidebar(props: { collapsed?: boolean }) {
             <UndoBar />
           </div>
         )}
+      </Show>
+      <Show when={below() && below() !== "notebook"}>
+        <PanelSplit />
+      </Show>
+      <ListPart of={below()} />
+      <Show when={dropAt()}>
+        {(at) => {
+          const line = () => (below() ? splitAt() : 0.5) * 100;
+          return (
+            <div
+              class="sb-drop"
+              style={at() === "above" ? { top: "0", height: `${line()}%` } : { top: `${line()}%`, bottom: "0" }}
+            />
+          );
+        }}
       </Show>
       <Ghost />
       <SidebarDialogs />

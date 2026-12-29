@@ -14,7 +14,7 @@ import { PANEL_INFO } from "./railChoice";
 import { documentShown, layout, revealRegion, state } from "./store";
 import { type Key, t } from "./i18n";
 import { Icon } from "./icons";
-import { type List, list } from "./notebook";
+import type { List } from "./notebook";
 import { VariableList } from "./VariableList";
 import { variables } from "./variables";
 
@@ -144,21 +144,19 @@ const entriesOf = (l: List): Entry[] =>
   l === "headings" ? headings() : l === "figures" ? figures() : l === "checks" ? checkEntries() : NONE;
 
 /** The row for the part in view: the last one at or above where Go to puts a region (a third down). */
-const current = createRoot(() =>
-  createMemo<string | null>(() => {
-    const l = layout();
-    const z = state.view.zoom;
-    const h = document.querySelector<HTMLElement>(".viewport")?.clientHeight ?? 600;
-    let found: string | null = null;
-    for (const e of entriesOf(list())) {
-      const p = l.byId.get(e.id);
-      if (!p) continue;
-      if (l.toScene(p.x, p.y)[1] * z + state.view.y > h / 3 + 4) break;
-      found = e.id;
-    }
-    return found;
-  }),
-);
+function inView(list: List): string | null {
+  const l = layout();
+  const z = state.view.zoom;
+  const h = document.querySelector<HTMLElement>(".viewport")?.clientHeight ?? 600;
+  let found: string | null = null;
+  for (const e of entriesOf(list)) {
+    const p = l.byId.get(e.id);
+    if (!p) continue;
+    if (l.toScene(p.x, p.y)[1] * z + state.view.y > h / 3 + 4) break;
+    found = e.id;
+  }
+  return found;
+}
 
 const HINTS: Record<List, Key> = {
   headings: "outline.noHeadings",
@@ -175,6 +173,7 @@ const SEARCH_FROM = 9;
 function Tree(props: { tab: List; entries: Entry[] }) {
   let root: HTMLUListElement | undefined;
   const [focused, setFocused] = createSignal<string | null>(null);
+  const current = createMemo(() => inView(props.tab));
   // one stop in the tab order: the row last used, else the one in view, else the first
   const stop = () => {
     const ids = props.entries.map((e) => e.id);
@@ -241,8 +240,7 @@ function Tree(props: { tab: List; entries: Entry[] }) {
   );
 }
 
-/** The lists of the open document, one at a time: the whole sidebar, or its part under a notebook's notes. */
-/** One of the document's lists, filling the sidebar: its name, how many it has, and a search in a long one. */
+/** One of the document's lists, filling the sidebar or its half: its name, how many it has, and a search in a long one. */
 export function ListPanel(props: { list: List }) {
   const [query, setQuery] = createSignal("");
   const [onlyFailing, setOnlyFailing] = createSignal(false);
@@ -302,9 +300,12 @@ export function ListPanel(props: { list: List }) {
   );
 }
 
-/** Put the keyboard in the list that shows: its first entry. */
-export function focusList() {
+/** Put the keyboard in a list that shows: its first entry. */
+export function focusList(list: List) {
   requestAnimationFrame(() =>
-    document.querySelector<HTMLElement>('.ol-tree [tabindex="0"], .ol-search input')?.focus(),
+    document
+      .querySelector(`[data-shows="${list}"]`)
+      ?.querySelector<HTMLElement>('.ol-tree [tabindex="0"], .ol-search input')
+      ?.focus(),
   );
 }

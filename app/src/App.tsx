@@ -99,11 +99,12 @@ import {
   newSection,
   recentNotebooks,
   sidebarShown,
+  panelShown,
+  hidePanel,
   showPanel,
   setPaneOpen,
   setRailOpen,
   railOpen,
-  panel,
   type Panel,
 } from "./notebook";
 import {
@@ -988,15 +989,16 @@ const ON_LINE: Record<string, [run: () => void, insert: string]> = {
   field_here: [() => controlHere("field"), "insert_field"],
 };
 
-/** Close the sidebar's panel; the page takes the keyboard if the panel had it. */
-function closePanel() {
-  if (document.activeElement?.closest(".sidebar")) focusCanvas();
-  setPaneOpen(false);
+/** Close the sidebar, or one of its panels; the page takes the keyboard if it was there. */
+function closePanel(p?: Panel) {
+  if (document.activeElement?.closest(p ? `[data-shows="${p}"]` : ".sidebar")) focusCanvas();
+  if (p) hidePanel(p);
+  else setPaneOpen(false);
 }
 
-/** A panel's command, as its icon: opens it and goes there, or closes it when it is the one open. */
+/** A panel's command, as its icon: opens it and goes there, or closes it when it is open. */
 function panelCommand(p: Panel, focus: () => void, only: boolean) {
-  if (!only && sidebarShown() && panel() === p) return closePanel();
+  if (!only && panelShown(p)) return closePanel(p);
   showPanel(p);
   focus();
 }
@@ -1141,12 +1143,10 @@ function runCommand(id: string) {
       return panelCommand("notebook", focusNotes, wasFocused);
     case "show_headings":
     case "show_figures":
-    case "show_checks":
-      return panelCommand(
-        id === "show_headings" ? "headings" : id === "show_figures" ? "figures" : "checks",
-        focusList,
-        wasFocused,
-      );
+    case "show_checks": {
+      const list = id === "show_headings" ? "headings" : id === "show_figures" ? "figures" : "checks";
+      return panelCommand(list, () => focusList(list), wasFocused);
+    }
     case "show_variables":
       return panelCommand("variables", focusVariables, wasFocused);
     case "search_notebook":

@@ -173,6 +173,158 @@ test("its right-click menu puts icons away and brings them back", async ({ page 
   await expect(icon(page, "Figures")).toBeVisible();
 });
 
+/** The panels on screen, from the top down. */
+const stacked = (page: Page) =>
+  page
+    .locator(".sidebar [data-shows]:visible")
+    .evaluateAll((all) =>
+      all
+        .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+        .map((e) => (e as HTMLElement).dataset.shows),
+    );
+
+/** Hold an icon over the panels, `down` of the way from their top. */
+async function hold(page: Page, name: string | RegExp, down: number) {
+  const from = (await icon(page, name).boundingBox())!;
+  // open to the end of its slide
+  let panels = (await page.locator(".sidebar").boundingBox())!;
+  await expect
+    .poll(async () => {
+      const was = panels.x;
+      panels = (await page.locator(".sidebar").boundingBox())!;
+      return panels.x === was && panels.x >= from.x + from.width;
+    })
+    .toBe(true);
+  await page.mouse.move(from.x + 16, from.y + 16);
+  await page.mouse.down();
+  await page.mouse.move(panels.x + 100, panels.y + panels.height * down, { steps: 6 });
+}
+
+test("an icon dropped on the lower half opens its panel under the other", async ({ page }) => {
+  await openBeam(page);
+  await icon(page, "Variables").click();
+  await expect.poll(() => stacked(page)).toEqual(["variables"]);
+  await hold(page, /^Checks/, 0.8);
+  await expect(page.locator(".sb-drop")).toBeVisible();
+  await page.mouse.up();
+  await expect(page.locator(".sb-drop")).toHaveCount(0);
+  await expect.poll(() => stacked(page)).toEqual(["variables", "checks"]);
+  for (const name of ["Variables", /^Checks/]) await expect(icon(page, name)).toHaveAttribute("aria-expanded", "true");
+  // the icons keep their order
+  expect(await order(page)).toEqual(["notebook", "headings", "figures", "checks", "variables"]);
+  // a click puts another in the place of the one above
+  await icon(page, "Headings").click();
+  await expect.poll(() => stacked(page)).toEqual(["headings", "checks"]);
+  // dropped on the upper half, the one below changes places with it
+  await hold(page, /^Checks/, 0.2);
+  await page.mouse.up();
+  await expect.poll(() => stacked(page)).toEqual(["checks", "headings"]);
+  // both come back with the sidebar, also the next time
+  await page.keyboard.press(`${mod}+\\`);
+  await expect(page.locator(".sidebar")).toBeHidden();
+  await page.keyboard.press(`${mod}+\\`);
+  await expect.poll(() => stacked(page)).toEqual(["checks", "headings"]);
+  await page.reload();
+  await page.getByRole("button", { name: /Blank document/ }).click();
+  await expect.poll(() => stacked(page)).toEqual(["checks", "headings"]);
+  // the icon of either closes it, and the other has the whole height
+  await icon(page, "Checks").click();
+  await expect.poll(() => stacked(page)).toEqual(["headings"]);
+  await icon(page, "Headings").click();
+  await expect(page.locator(".sidebar")).toBeHidden();
+});
+
+test("Esc, or a drop back on the strip, opens nothing", async ({ page }) => {
+  await openBeam(page);
+  await icon(page, "Variables").click();
+  await hold(page, "Figures", 0.8);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".sb-drop")).toHaveCount(0);
+  await page.mouse.up();
+  expect(await stacked(page)).toEqual(["variables"]);
+  // one alone has nothing to be under
+  await hold(page, "Variables", 0.8);
+  await expect(page.locator(".sb-drop")).toHaveCount(0);
+  await page.mouse.up();
+  expect(await stacked(page)).toEqual(["variables"]);
+});
+
+test("two panels share the height as the line between them is moved, and it is kept", async ({ page }) => {
+  await openBeam(page);
+  await icon(page, "Variables").click();
+  await icon(page, /^Checks/).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open Below" }).click();
+  await expect.poll(() => stacked(page)).toEqual(["variables", "checks"]);
+  const line = page.getByRole("separator", { name: "Resize the two panels" });
+  const panels = (await page.locator(".sidebar").boundingBox())!;
+  const at = async () => ((await line.boundingBox())!.y - panels.y) / panels.height;
+  expect(await at()).toBeCloseTo(0.5, 1);
+  const b = (await line.boundingBox())!;
+  await page.mouse.move(b.x + 80, b.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 80, panels.y + panels.height * 0.3, { steps: 5 });
+  await page.mouse.up();
+  expect(await at()).toBeCloseTo(0.3, 1);
+  // neither can be squeezed to nothing
+  await line.focus();
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowUp");
+  expect(await at()).toBeCloseTo(0.15, 1);
+  await page.keyboard.press("ArrowDown");
+  await expect(line).toHaveAttribute("aria-valuenow", "20");
+  await page.reload();
+  await page.getByRole("button", { name: /Blank document/ }).click();
+  await expect(line).toHaveAttribute("aria-valuenow", "20");
+  await line.dblclick();
+  await expect(line).toHaveAttribute("aria-valuenow", "50");
+  // the icon of the one below offers to change them round
+  await icon(page, "Checks").focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Open Above" }).click();
+  await expect.poll(() => stacked(page)).toEqual(["checks", "variables"]);
+});
+
+test("a panel's command goes to its own list, and closes only that one", async ({ page }) => {
+  await openBeam(page);
+  await icon(page, "Headings").click();
+  await icon(page, /^Checks/).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open Below" }).click();
+  await expect.poll(() => stacked(page)).toEqual(["headings", "checks"]);
+  const run = async (command: string) => {
+    await page.keyboard.press(`${mod}+K`);
+    await page.getByRole("combobox").fill(command);
+    await page.keyboard.press("Enter");
+  };
+  await run("Headings Panel");
+  await expect.poll(() => stacked(page)).toEqual(["checks"]);
+  await run("Figures Panel");
+  await expect.poll(() => stacked(page)).toEqual(["figures"]);
+});
+
+test("a list under the notebook's notes, and the notes under a list", async ({ page }) => {
+  await openBeam(page);
+  await icon(page, "Notebook").click();
+  await hold(page, "Headings", 0.9);
+  await page.mouse.up();
+  await expect.poll(() => stacked(page)).toEqual(["notebook", "headings"]);
+  await expect(page.locator(".sidebar").getByRole("button", { name: "New Notebook…" })).toBeVisible();
+  await icon(page, "Headings").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open Above" }).click();
+  await expect.poll(() => stacked(page)).toEqual(["headings", "notebook"]);
+  // after a drag, Enter on the icon still works
+  await hold(page, "Headings", 0.9);
+  await page.mouse.up();
+  await expect.poll(() => stacked(page)).toEqual(["notebook", "headings"]);
+  await icon(page, "Headings").focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => stacked(page)).toEqual(["notebook"]);
+  await icon(page, "Headings").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open Below" }).click();
+  // put away, its panel goes and the other stays
+  await icon(page, "Headings").click({ button: "right" });
+  await page.getByRole("menuitemcheckbox", { name: "Headings" }).click();
+  await expect.poll(() => stacked(page)).toEqual(["notebook"]);
+});
+
 test("a long list is searched, whatever its accents", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /Blank document/ }).click();
@@ -214,4 +366,7 @@ for (const colorScheme of ["light", "dark"] as const)
       await audit(page, id, ".rail");
       await audit(page, id, ".sidebar");
     }
+    await page.locator('.rail [data-panel="checks"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Open Below" }).click();
+    await audit(page, "two panels", ".sidebar");
   });

@@ -7,7 +7,18 @@ import { keyLabel } from "./hotkeys";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { closeMenu, type MenuItems, setMenu } from "./menu";
-import { type Panel, panel, railOpen, setPaneOpen, showPanel, sidebarShown } from "./notebook";
+import {
+  below,
+  hidePanel,
+  type Panel,
+  panel,
+  panelShown,
+  placePanel,
+  railOpen,
+  showPanel,
+  sidebarShown,
+  splitAt,
+} from "./notebook";
 import {
   inRail,
   movePanel,
@@ -24,31 +35,64 @@ const DRAG_FROM = 5;
 /** The first name waits, so that crossing the strip shows none; the next ones come at once. */
 const TIP_AFTER = 350;
 
-const [drag, setDrag] = createSignal<{ id: Panel; from: number; to: number; by: number; step: number } | null>(null);
+type Place = "above" | "below";
+interface Drag {
+  id: Panel;
+  from: number;
+  to: number;
+  x: number;
+  by: number;
+  step: number;
+  /** Over the panels: where its own would open. */
+  drop: Place | null;
+}
+const [drag, setDrag] = createSignal<Drag | null>(null);
+/** Where the panel of the icon being dragged would open, for the sidebar to show. */
+export const dropAt = () => drag()?.drop ?? null;
 const [tip, setTip] = createSignal<{ label: string; keys: string; at: number } | null>(null);
 
-function openRailMenu(e: MouseEvent, hide: () => void) {
+function place(id: Panel, where: Place) {
+  placePanel(id, where);
+  const under = below();
+  if (!under) return;
+  announce(t("rail.split", { above: t(PANEL_INFO[panel()].label), below: t(PANEL_INFO[under].label) }));
+}
+
+/** Whether a panel can go there: one alone has no other to be above or below. */
+const canPlace = (id: Panel) => panel() !== id || below() !== null;
+
+function openRailMenu(e: MouseEvent | KeyboardEvent, hide: () => void) {
   e.preventDefault();
   setTip(null);
-  const on = (e.target as HTMLElement).closest("button")?.getBoundingClientRect();
-  const items: MenuItems = railPanels.map((id) => ({
-    label: t(PANEL_INFO[id].label),
-    checked: inRail(id),
-    disabled: inRail(id) && railShown().length < 2,
-    run: () => (closeMenu(), toggleInRail(id)),
-  }));
+  const button = (e.target as HTMLElement).closest("button");
+  const on = button?.getBoundingClientRect();
+  const at = button?.dataset.panel as Panel | undefined;
+  const items: MenuItems = [];
+  if (at && canPlace(at)) {
+    const where = at === below() ? "above" : "below";
+    const label = t(where === "above" ? "rail.openAbove" : "rail.openBelow");
+    items.push({ label, run: () => (closeMenu(), place(at, where)) }, null);
+  }
+  for (const id of railPanels)
+    items.push({
+      label: t(PANEL_INFO[id].label),
+      checked: inRail(id),
+      disabled: inRail(id) && railShown().length < 2,
+      run: () => (closeMenu(), toggleInRail(id)),
+    });
   if (railChanged()) items.push(null, { label: t("rail.restore"), run: () => (closeMenu(), resetRail()) });
   items.push(null, { label: t("rail.hide"), run: () => (closeMenu(), hide()) });
   // from the keyboard there is no pointer to open it at
-  const keyed = e.clientX === 0 && e.clientY === 0 && on;
-  setMenu({ x: keyed ? on.right + 4 : e.clientX, y: keyed ? on.top : e.clientY, items });
+  const [x, y] = "clientX" in e ? [e.clientX, e.clientY] : [0, 0];
+  const keyed = x === 0 && y === 0 && on;
+  setMenu({ x: keyed ? on.right + 4 : x, y: keyed ? on.top : y, items });
 }
 
 export function Rail(props: { run: (id: string) => void }) {
   let root!: HTMLDivElement;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let left = 0;
-  /** The click that ends a drag opens nothing. */
+  /** The click that ends a drag opens nothing; Enter on the icon, a click with no `detail`, does. */
   let dragged = false;
   let stopDrag: (() => void) | undefined;
   onCleanup(() => (clearTimeout(waiting), stopDrag?.()));
@@ -73,16 +117,26 @@ export function Rail(props: { run: (id: string) => void }) {
     dragged = false;
     hideTip();
     if (e.button !== 0) return;
-    const start = e.clientY;
+    const [startX, start] = [e.clientX, e.clientY];
     const icons = [...root.querySelectorAll<HTMLElement>("[data-panel]")];
     const from = railShown().indexOf(id);
     const step = icons.length > 1 ? icons[1].offsetTop - icons[0].offsetTop : 0;
     if (!step) return;
+    const panels = document.getElementById("sidebar-panel");
+    /** Which half of the panels the pointer is over. */
+    const over = (m: PointerEvent): Place | null => {
+      const box = sidebarShown() && canPlace(id) && panels?.getBoundingClientRect();
+      if (!box || m.clientX < box.left || m.clientX > box.right || m.clientY < box.top || m.clientY > box.bottom)
+        return null;
+      return m.clientY < box.top + box.height * (below() ? splitAt() : 0.5) ? "above" : "below";
+    };
     const move = (m: PointerEvent) => {
-      const by = Math.max(-from * step, Math.min((icons.length - 1 - from) * step, m.clientY - start));
-      if (!drag() && Math.abs(m.clientY - start) < DRAG_FROM) return;
+      const [dx, dy] = [m.clientX - startX, m.clientY - start];
+      if (!drag() && Math.hypot(dx, dy) < DRAG_FROM) return;
       dragged = true;
-      setDrag({ id, from, to: from + Math.round(by / step), by, step });
+      const drop = over(m);
+      const by = drop ? dy : Math.max(-from * step, Math.min((icons.length - 1 - from) * step, dy));
+      setDrag({ id, from, to: drop ? from : from + Math.round(by / step), x: drop ? dx : 0, by, step, drop });
     };
     const end = () => {
       window.removeEventListener("pointermove", move);
@@ -95,7 +149,8 @@ export function Rail(props: { run: (id: string) => void }) {
     const up = () => {
       const d = drag();
       end();
-      if (d && d.to !== d.from) movePanel(id, d.to);
+      if (d?.drop) place(id, d.drop);
+      else if (d && d.to !== d.from) movePanel(id, d.to);
     };
     const key = (k: KeyboardEvent) => {
       if (k.key !== "Escape" || !drag()) return;
@@ -115,7 +170,7 @@ export function Rail(props: { run: (id: string) => void }) {
   const shift = (id: Panel, i: number) => {
     const d = drag();
     if (!d) return undefined;
-    if (id === d.id) return `translateY(${d.by}px)`;
+    if (id === d.id) return `translate(${d.x}px, ${d.by}px)`;
     if (d.from < i && i <= d.to) return `translateY(${-d.step}px)`;
     if (d.to <= i && i < d.from) return `translateY(${d.step}px)`;
     return "translateY(0)";
@@ -123,6 +178,10 @@ export function Rail(props: { run: (id: string) => void }) {
 
   const buttons = () => [...root.querySelectorAll<HTMLButtonElement>("button")];
   const onKeys = (e: KeyboardEvent) => {
+    if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+      e.stopPropagation();
+      return openRailMenu(e, () => props.run("toggle_rail"));
+    }
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;
     const by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     const all = buttons();
@@ -146,7 +205,6 @@ export function Rail(props: { run: (id: string) => void }) {
     all[(to + all.length) % all.length]?.focus();
   };
 
-  const shown = (id: Panel) => sidebarShown() && panel() === id;
   /** One stop in the tab order: the panel that shows, else the first. */
   const stop = () => railShown().find((id) => id === panel()) ?? railShown()[0];
 
@@ -173,10 +231,10 @@ export function Rail(props: { run: (id: string) => void }) {
             <button
               type="button"
               class="rail-btn"
-              classList={{ on: shown(id), moving: drag()?.id === id }}
+              classList={{ on: panelShown(id), moving: drag()?.id === id }}
               data-panel={id}
               aria-label={fails() ? t("rail.checksFailing", { count: fails() }) : t(info.label)}
-              aria-expanded={shown(id)}
+              aria-expanded={panelShown(id)}
               aria-controls="sidebar-panel"
               tabindex={stop() === id ? 0 : -1}
               style={{ transform: shift(id, i()) }}
@@ -185,10 +243,10 @@ export function Rail(props: { run: (id: string) => void }) {
               onFocus={(e) =>
                 e.currentTarget.matches(":focus-visible") && showTip(e.currentTarget, t(info.label), info.command, true)
               }
-              onClick={() => {
+              onClick={(e) => {
                 hideTip();
-                if (dragged) return void (dragged = false);
-                if (shown(id)) setPaneOpen(false);
+                if (dragged && e.detail) return void (dragged = false);
+                if (panelShown(id)) hidePanel(id);
                 else showPanel(id);
               }}
             >

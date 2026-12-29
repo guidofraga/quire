@@ -4,7 +4,7 @@ import { createSignal } from "solid-js";
 import { isWeb } from "./api";
 import type { Key } from "./i18n";
 import type { IconName } from "./icons";
-import { PANELS, type Panel, panel, setPaneOpen, showPanel, sidebarShown } from "./notebook";
+import { below, hidePanel, PANELS, type Panel, panel, setPaneOpen, showPanel, sidebarShown } from "./notebook";
 
 /** Each panel's name, its picture and the command that shows it. */
 export const PANEL_INFO: Record<Panel, { label: Key; icon: IconName; command: string }> = {
@@ -83,9 +83,9 @@ export function toggleInRail(id: Panel) {
   if (hidden.includes(id)) return setRail({ order, hidden: hidden.filter((p) => p !== id) });
   if (railShown().length < 2) return;
   setRail({ order, hidden: [...hidden, id] });
-  if (panel() === id) {
-    const open = sidebarShown();
-    showPanel(railShown()[0]);
-    setPaneOpen(open);
-  }
+  if (panel() !== id && below() !== id) return;
+  const open = sidebarShown();
+  if (below()) hidePanel(id);
+  else showPanel(railShown()[0]);
+  setPaneOpen(open);
 }

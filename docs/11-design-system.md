@@ -93,6 +93,8 @@ The toolbar runs across the whole window. Under it are three areas: the sidebar 
 
 **Every panel starts alike**: a head of 48 px with its name, how many entries it has, and its actions at the right. Under it comes a search when the list is long, then the rows. The current row has a neutral ground in every panel, so that the accent is left for the strip.
 
+**Two panels** share the sidebar, one above the other, with a 1 px line between them that can be dragged 4 px to either side of it. Both icons are lit. While an icon is dragged over the panels, the half where its own would open is outlined in the accent. There are never three: a third takes the place of the one above.
+
 On a Mac the window's buttons are in the middle of the toolbar's height (`trafficLightPosition` in `tauri.conf.json`, where macOS keeps it when the title changes): a new `--bar` needs a new position there.
 
 **The toolbar has three groups**, as Apple lays them out:

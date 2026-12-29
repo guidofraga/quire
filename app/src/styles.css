@@ -7637,15 +7637,60 @@ input[type="radio"]:focus-visible,
   color: var(--chrome-ink);
 }
 
-.sb-panel {
-  flex: 1;
+.sb-part {
+  flex: 1 1 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
-.sb-panel[hidden] {
+.sb-part[hidden] {
   display: none;
+}
+
+/* the line between two panels: thin to see, and wider to take hold of */
+.sb-split {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 1px;
+  background: var(--sidebar-border);
+  touch-action: none;
+}
+
+.sb-split::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+  cursor: row-resize;
+}
+
+.sb-split:hover,
+.sb-split:focus-visible,
+body.resizing-panels .sb-split {
+  outline: 1px solid var(--accent);
+  background: var(--accent);
+}
+
+body.resizing-panels {
+  cursor: row-resize;
+  user-select: none;
+}
+
+/* where the icon dragged would open its panel */
+.sb-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  margin: var(--space-1);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-l);
+  background: var(--accent-soft);
+  transition:
+    top var(--fast) var(--ease-out),
+    height var(--fast) var(--ease-out);
+  animation: fade-in var(--fast) ease-out;
 }
 
 /* every panel starts alike: its name, how many it has, and what can be done to it */
