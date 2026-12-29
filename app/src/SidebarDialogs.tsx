@@ -3,7 +3,7 @@
 import { fold } from "./fold";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { useEscape, useModal } from "./a11y";
+import { pointerMoved, useEscape, useModal } from "./a11y";
 import { find, moveItems, nb, type NbNode, parentOf, topmost, trashItems, walk, within } from "./notebook";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -289,7 +289,7 @@ function MovePicker(props: { items: string[] }) {
                   aria-disabled={c.here || undefined}
                   classList={{ active: active() === i(), here: c.here }}
                   style={{ "padding-left": `${12 + (query().trim() ? 0 : c.depth) * 16}px` }}
-                  onPointerMove={() => setActive(i())}
+                  onPointerMove={() => pointerMoved() && setActive(i())}
                   onClick={() => pick(c)}
                 >
                   <Show

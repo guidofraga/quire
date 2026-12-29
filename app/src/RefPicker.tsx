@@ -1,6 +1,6 @@
 // Insert ▸ Cross-Reference…: pick a heading, figure or table and how the reference reads.
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import { useModal } from "./a11y";
+import { pointerMoved, useModal } from "./a11y";
 import { activeView, commands, run as runText } from "./richtext";
 import { type RefStyle, refText, type Target, targets } from "./xref";
 import { type Key, t } from "./i18n";
@@ -127,7 +127,7 @@ function Dialog() {
                   data-i={i()}
                   role="option"
                   aria-selected={i() === active()}
-                  onPointerMove={() => setActive(i())}
+                  onPointerMove={() => pointerMoved() && setActive(i())}
                   onPointerDown={(e) => e.preventDefault()}
                   onClick={() => choose(i())}
                 >

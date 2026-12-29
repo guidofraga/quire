@@ -5,7 +5,7 @@
 import { fold as foldText } from "./fold";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { announce } from "./a11y";
+import { announce, pointerMoved } from "./a11y";
 import { definedIn, mathCell, optionHtml, readChoice, replaceMath, writeChoice } from "./cells";
 import { choiceWords } from "./describe";
 import { focusCanvas } from "./Canvas";
@@ -507,7 +507,7 @@ function ListPanel(props: { id: string }) {
                   role="option"
                   aria-selected={selected()}
                   aria-label={spoken(o())}
-                  onPointerMove={() => setActive(k())}
+                  onPointerMove={() => pointerMoved() && setActive(k())}
                   onPointerUp={(e) => {
                     // a finger picks as it lifts; the click the browser may send after it is
                     // dropped, so it can't land on the page under the closed list
@@ -537,7 +537,7 @@ function ListPanel(props: { id: string }) {
                   class="choice-row choice-option choice-more"
                   classList={{ on: extra() === x }}
                   tabIndex={-1}
-                  onPointerMove={() => setActive(shown().length + k())}
+                  onPointerMove={() => pointerMoved() && setActive(shown().length + k())}
                   onClick={x.run}
                 >
                   {x.label}

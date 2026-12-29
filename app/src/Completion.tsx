@@ -1,9 +1,9 @@
 // The list under the caret shared by the math and text editors: `\name` completion, the units
 // after `=`, and the meanings of a name in math (Ctrl+Space, or by itself after two letters).
 import { createEffect, createSignal, For, type JSX, onCleanup, Show } from "solid-js";
-import { announce } from "./a11y";
+import { announce, pointerMoved } from "./a11y";
 import { type Key, t } from "./i18n";
-import { isTemplate, type Sym } from "./symbols";
+import { isTemplate, type Sym, symbolLabel } from "./symbols";
 import type { Completion } from "./types";
 
 /** A row: a symbol or unit, or one meaning of a name (`kind`, the name drawn as math in `html`). */
@@ -182,6 +182,17 @@ const KIND_GLYPH: Record<Completion["kind"], () => JSX.Element> = {
   ),
 };
 
+/** The structures a sign of their own stands for; the others show the empty box that is filled in. */
+const SIGNS: Record<string, string> = { sqrt: "√", cbrt: "∛", root: "√", int: "∫", sum: "∑", prod: "∏" };
+const glyph = (x: Item) => (x.note ? (x.label ?? x.insert) : isTemplate(x) ? (SIGNS[x.name] ?? "□") : x.insert); // i18n-ignore
+
+/** A row's name and what it is: `\plot` and "plot this function", `\sqrt` and "Square root". */
+const words = (x: Item): [string, string | undefined] => {
+  if (!x.note) return [`\\${x.name}`, isTemplate(x) ? symbolLabel(x) : undefined];
+  const cut = x.note.startsWith("\\") ? x.note.indexOf("  ") : -1;
+  return cut < 0 ? [x.note, undefined] : [x.note.slice(0, cut), x.note.slice(cut + 2)];
+};
+
 function Row(props: { item: Item; i: number; p: Popup }) {
   const on = () => props.i === props.p.index && (!props.p.soft || !!props.p.touched);
   let el!: HTMLButtonElement;
@@ -197,7 +208,7 @@ function Row(props: { item: Item; i: number; p: Popup }) {
       tabIndex={-1}
       aria-selected={on()}
       data-kind={props.item.kind}
-      onMouseEnter={() => setPopup({ ...props.p, index: props.i, touched: true })}
+      onPointerMove={() => pointerMoved() && !on() && setPopup({ ...props.p, index: props.i, touched: true })}
       onClick={() => {
         props.p.pick(props.item);
         hideCompletions();
@@ -207,10 +218,9 @@ function Row(props: { item: Item; i: number; p: Popup }) {
         when={props.item.kind}
         fallback={
           <>
-            <span class="completion-glyph">
-              {isTemplate(props.item) || props.item.note ? (props.item.label ?? props.item.insert) : props.item.insert}
-            </span>
-            <span class="completion-name">{props.item.note ?? `\\${props.item.name}`}</span>
+            <span class="completion-glyph">{glyph(props.item)}</span>
+            <span class="completion-name">{words(props.item)[0]}</span>
+            <Show when={words(props.item)[1]}>{(about) => <span class="completion-about">{about()}</span>}</Show>
             <Show when={props.item.detail}>
               <span class="completion-detail">{props.item.detail}</span>
             </Show>

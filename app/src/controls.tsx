@@ -1,6 +1,7 @@
 // Form controls drawn from the stylesheet's tokens, so they look the same on every platform:
 // a labelled field, a select (the ARIA "select-only combobox": a button that opens a listbox)
 // and a checkbox (the native input, drawn by CSS, so labels, forms and the keyboard stay native).
+import { pointerMoved } from "./a11y";
 import {
   createContext,
   createEffect,
@@ -281,7 +282,7 @@ export function Select<T extends string>(props: {
                   aria-selected={v === props.value}
                   data-active={i() === active()}
                   style={props.optionStyle?.(v)}
-                  onPointerMove={() => setActive(i())}
+                  onPointerMove={() => pointerMoved() && setActive(i())}
                   onClick={() => choose(i())}
                 >
                   {label}

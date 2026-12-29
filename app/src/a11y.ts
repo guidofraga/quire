@@ -37,6 +37,25 @@ if (typeof window !== "undefined") {
 }
 export const fromKeyboard = () => keyboard;
 
+// a browser also says the pointer is over what opens or scrolls under it while it rests
+let resting = "";
+let moved = false;
+if (typeof window !== "undefined")
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      const at = `${e.screenX},${e.screenY}`;
+      moved = at !== resting;
+      resting = at;
+    },
+    true,
+  );
+/**
+ * In a `pointermove`: whether the hand moved the pointer. A row that a list happens to open under
+ * the pointer isn't chosen by it, or Enter would put in a unit nobody pointed at.
+ */
+export const pointerMoved = () => moved;
+
 // ---------------------------------------------------------------------------
 // Focus
 // ---------------------------------------------------------------------------

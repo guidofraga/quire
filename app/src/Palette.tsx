@@ -1,6 +1,6 @@
 // ⌘K: one box for every command, variable and symbol. The order is commands.ts's.
 import { createMemo, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js";
-import { useModal } from "./a11y";
+import { pointerMoved, useModal } from "./a11y";
 import { isMac, isWeb } from "./api";
 import {
   ARRANGE_COMMANDS,
@@ -233,7 +233,7 @@ function Dialog(props: { runCommand: (id: string) => void }) {
                           data-i={i()}
                           role="option"
                           aria-selected={i() === active()}
-                          onPointerMove={() => setActive(i())}
+                          onPointerMove={() => pointerMoved() && setActive(i())}
                           onPointerDown={(e) => e.preventDefault()}
                           onClick={() => choose(i())}
                           onContextMenu={(e) => {

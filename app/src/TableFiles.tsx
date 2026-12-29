@@ -2,7 +2,7 @@
 // Export as CSV…. The engine reads and writes the Excel files (crates/quire-service/src/xlsx).
 import { createSignal, For, onMount, Show } from "solid-js";
 import { unwrap } from "solid-js/store";
-import { useModal } from "./a11y";
+import { pointerMoved, useModal } from "./a11y";
 import { api, isTauri, type SheetTable } from "./api";
 import { base64, bytesOf } from "./base64";
 import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
@@ -142,7 +142,7 @@ function Dialog(props: { file: string; sheets: SheetTable[] }) {
                 data-i={i()}
                 role="option"
                 aria-selected={i() === active()}
-                onPointerMove={() => setActive(i())}
+                onPointerMove={() => pointerMoved() && setActive(i())}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => choose(i())}
               >
