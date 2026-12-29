@@ -21,6 +21,8 @@ pub struct Plain {
     pub doc: Json,
     /// Each region's id and the line of the text it starts at, from 1.
     pub lines: Vec<(String, usize)>,
+    /// Lines of text, from 1, that are written as a definition: outside a `math` block they work out nothing.
+    pub stray: Vec<(usize, String)>,
 }
 
 /// Text that can't be made into a document, and the line that says why.
@@ -53,7 +55,7 @@ pub fn read(text: &str) -> Result<Plain> {
     reader.raise = reader.top_level().saturating_sub(1);
     reader.body()?;
     reader.doc["regions"] = Json::Array(reader.regions);
-    Ok(Plain { doc: reader.doc, lines: reader.lines_of })
+    Ok(Plain { doc: reader.doc, lines: reader.lines_of, stray: reader.stray })
 }
 
 /// The regions `text` describes, for a document whose ids are `used`: placed from the top left,
@@ -73,6 +75,7 @@ struct Reader<'a> {
     y: f64,
     regions: Vec<Json>,
     lines_of: Vec<(String, usize)>,
+    stray: Vec<(usize, String)>,
     /// How many regions say the same so far, by what they say.
     seen: HashMap<String, u32>,
     used: HashSet<String>,
@@ -93,6 +96,12 @@ fn fence(line: &str) -> Option<(&str, &str)> {
     let rest = t.trim_start_matches(mark);
     let n = t.len() - rest.len();
     (n >= 3 && !rest.contains('`')).then(|| (t.get(..n).unwrap_or_default(), rest.trim()))
+}
+
+/// `L := 6 m // span`: a line of math, though it isn't in a block.
+fn is_definition(line: &str) -> bool {
+    let math = line.split("//").next().unwrap_or_default().trim();
+    math.contains(":=") && matches!(parse(math.trim_end_matches('=')), Ok(Expr::Define { .. }))
 }
 
 fn is_list_item(line: &str) -> bool {
@@ -319,10 +328,16 @@ impl<'a> Reader<'a> {
         Reader {
             lines: text.lines().collect(),
             at: 0,
-            doc: crate::blank_document(),
+            doc: {
+                // as the app's own new documents: `12 kN/m` by metres shows kN·m, not J
+                let mut doc = crate::blank_document();
+                doc["settings"]["display"]["resultUnits"] = json!("working");
+                doc
+            },
             y: 0.0,
             regions: Vec::new(),
             lines_of: Vec::new(),
+            stray: Vec::new(),
             seen: HashMap::new(),
             used: HashSet::new(),
             units: UnitRegistry::new(),
@@ -561,6 +576,9 @@ impl<'a> Reader<'a> {
                 run = 0;
             }
             run += line.trim().chars().count() as u32 + 1;
+            if is_definition(&line) {
+                self.stray.push((self.at + 1, line.trim().to_string()));
+            }
             lines.push(line.trim_end().to_string());
             self.at += 1;
         }
