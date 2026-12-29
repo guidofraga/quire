@@ -1,7 +1,7 @@
 // ⌘K: one box for every command, variable and symbol. The order is commands.ts's.
 import { createMemo, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js";
 import { useModal } from "./a11y";
-import { isWeb } from "./api";
+import { isMac, isWeb } from "./api";
 import {
   ARRANGE_COMMANDS,
   COMMANDS,
@@ -10,16 +10,20 @@ import {
   NEW_DOC,
   NEW_NOTE,
   TEXT_COMMANDS,
+  KEYED_COMMANDS,
   WEB_HIDDEN,
 } from "./commandList";
 import { arrange, type Group, type Item, recentCommands, rememberCommand } from "./commands";
 import { type Key, render, t } from "./i18n";
 import en from "./i18n/locales/en";
-import { keyLabel } from "./hotkeys";
+import { keyLabel, setWanted } from "./hotkeys";
 import { Icon } from "./icons";
 import { insertSnippet } from "./insert";
 import { activeView } from "./richtext";
+import { shortcutLabel } from "./shortcuts";
 import { RESULT_DISPLAYS } from "./resultDisplay";
+import { openAt } from "./Panes";
+import { setSettingsOpen } from "./settings";
 import { layout, revealRegion, state } from "./store";
 import { categoryEnglish, categoryTitle, isTemplate, STRUCTURES, symbolLabel, SYMBOLS } from "./symbols";
 import { baseName } from "./trace";
@@ -42,6 +46,9 @@ export const GROUP_WORDS: Record<Group, Key> = {
 };
 
 const DISPLAY_IDS = new Set(RESULT_DISPLAYS.map((c) => c.command));
+
+/** The commands whose keys can be chosen in Settings ▸ Keyboard. */
+const KEYED = new Set(KEYED_COMMANDS.map((c) => c.id));
 
 const SNIPPETS = [...SYMBOLS, ...STRUCTURES].flatMap((c) => c.items.filter((x) => !x.textOnly).map((x) => ({ x, c })));
 
@@ -146,6 +153,16 @@ function Dialog(props: { runCommand: (id: string) => void }) {
     const item = rows()[i];
     if (item) close(item.run);
   };
+  /** To the keys of a command, in Settings ▸ Keyboard. */
+  const changeKeys = (i: number) => {
+    const id = rows()[i]?.command;
+    if (!id || !KEYED.has(id)) return;
+    close(() => {
+      setWanted(id);
+      openAt("settings", "keyboard");
+      setSettingsOpen(true);
+    });
+  };
   const move = (by: number) => {
     const n = rows().length;
     if (!n) return;
@@ -158,6 +175,7 @@ function Dialog(props: { runCommand: (id: string) => void }) {
     if (e.key === "Escape") close();
     else if (e.key === "ArrowDown") move(1);
     else if (e.key === "ArrowUp") move(-1);
+    else if (e.key === "Enter" && e.altKey) changeKeys(active());
     else if (e.key === "Enter") choose(active());
     else return;
     e.preventDefault();
@@ -216,12 +234,28 @@ function Dialog(props: { runCommand: (id: string) => void }) {
                           onPointerMove={() => setActive(i())}
                           onPointerDown={(e) => e.preventDefault()}
                           onClick={() => choose(i())}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            changeKeys(i());
+                          }}
                         >
                           <span class="palette-icon">
                             <Icon name={item().icon} />
                           </span>
                           <span class="palette-label">{item().label}</span>
                           <span class="palette-hint">{item().hint}</span>
+                          <Show when={i() === active() && KEYED.has(item().command ?? "")}>
+                            <span
+                              class="palette-keys"
+                              title={`${t("palette.changeKeys")} (${shortcutLabel("⌥↩", isMac)})`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                changeKeys(i());
+                              }}
+                            >
+                              <Icon name="keyboard" />
+                            </span>
+                          </Show>
                         </div>
                       );
                     }}

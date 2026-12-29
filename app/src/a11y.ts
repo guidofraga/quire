@@ -115,6 +115,21 @@ export const [modalsOpen, setModalsOpen] = createSignal(0);
  * A modal dialog: focus moves into it, Tab and ⇧Tab stay inside, and when it closes
  * focus goes back to where it was; it can be moved by its header. Call while the dialog's component is set up.
  */
+/** Whether a dialog has another over it (⌘K, or one it opened), which Esc closes first. */
+export const covered = (el: HTMLElement | undefined) => !!el?.closest("[inert]");
+
+/** Esc closes the dialog, as everywhere; captured first so that the page behind doesn't see it. */
+export function useEscape(root: () => HTMLElement | undefined, close: () => void) {
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || covered(root())) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    close();
+  };
+  onMount(() => window.addEventListener("keydown", onKey, true));
+  onCleanup(() => window.removeEventListener("keydown", onKey, true));
+}
+
 export function useModal(root: () => HTMLElement | undefined) {
   setModalsOpen((n) => n + 1);
   onCleanup(() => setModalsOpen((n) => n - 1));

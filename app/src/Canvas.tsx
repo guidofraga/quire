@@ -6,7 +6,8 @@ import { t } from "./i18n";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { focusedTextField } from "./fieldKeys";
 import { openRegionMenu, openRegionMenuAt } from "./menu";
-import { isCustom } from "./hotkeys";
+import { allKeys } from "./hotkeys";
+import { PAGE_BREAK_KEYS } from "./shortcuts";
 import { SHEET_GAP } from "./pages";
 import { forwardTyping } from "./MathEditor";
 import { activeView } from "./richtext";
@@ -833,7 +834,8 @@ export function Canvas() {
       return;
     }
     // ⌘↩ on the page: a page break (not a menu accelerator: in text, ⌘↩ continues below the box)
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey && !isCustom("insert_pagebreak")) {
+    const breaks = e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey;
+    if (breaks && allKeys("insert_pagebreak").includes(PAGE_BREAK_KEYS)) {
       e.preventDefault();
       insertPageBreak();
       return;

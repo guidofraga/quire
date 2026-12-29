@@ -113,7 +113,7 @@ test("the palette groups commands, recent ones first, notebook commands last wit
   await expect(first).not.toHaveText(/New Note/);
   await expect(first).toHaveText(/New Document/);
   // each command has its icon
-  await expect(first.locator("svg")).toHaveCount(1);
+  await expect(first.locator(".palette-icon svg")).toHaveCount(1);
   // run one, and it is the first thing offered next time, in Recent
   await page.keyboard.type("zoom to width");
   await page.keyboard.press("Enter");

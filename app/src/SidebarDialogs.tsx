@@ -1,9 +1,9 @@
 // The notebook sidebar's two dialogs: the confirmation before items go to the Trash, and
 // Move to…, a picker of sections for when dragging is awkward (long trees, the keyboard).
 import { fold } from "./fold";
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { useModal } from "./a11y";
+import { useEscape, useModal } from "./a11y";
 import { find, moveItems, nb, type NbNode, parentOf, topmost, trashItems, walk, within } from "./notebook";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -44,18 +44,6 @@ function whatGoes(rel: string): { name: string; more: string } {
   };
 }
 
-/** Esc closes, as everywhere; captured first so the page and the tree don't see it. */
-function useEscape(close: () => void) {
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    close();
-  };
-  onMount(() => window.addEventListener("keydown", onKey, true));
-  onCleanup(() => window.removeEventListener("keydown", onKey, true));
-}
-
 /** Focus goes back to the tree's row for the item once a dialog closes, unless a Tab has moved on by then. */
 function refocus(rel: string | undefined) {
   if (!rel) return;
@@ -94,8 +82,8 @@ function ConfirmTrash(props: { items: string[] }) {
     setTrashAsk(null);
     void trashItems(items).then(() => refocus(nb.current ?? undefined));
   };
-  useEscape(close);
   let el!: HTMLDivElement;
+  useEscape(() => el, close);
   useModal(() => el);
   return (
     <Portal>
@@ -221,8 +209,8 @@ function MovePicker(props: { items: string[] }) {
     if (c.here) return refocus(items[0]);
     void moveItems(items, c.rel).then((now) => refocus(now?.[0] ?? items[0]));
   };
-  useEscape(close);
   let el!: HTMLDivElement;
+  useEscape(() => el, close);
   let list!: HTMLUListElement;
   useModal(() => el);
   const show = (i: number) => {

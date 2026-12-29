@@ -1,7 +1,7 @@
 // App-wide preferences (Quire ▸ Settings…), kept on this machine, not in documents.
 import { createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { type CustomKeys, isShortcut } from "./shortcuts";
+import { type CustomKeys, storedKeys } from "./shortcuts";
 import type { Doc } from "./types";
 import { withTextStyle } from "./typography";
 
@@ -52,7 +52,7 @@ export interface Prefs {
   company: string;
   /** The interface's language (i18n/index.ts): "system", or a catalog's tag such as "pt-BR". */
   uiLang: string;
-  /** Shortcuts chosen in Settings ▸ Keyboard, by command ("" for none); the others are Quire's (hotkeys.ts). */
+  /** Shortcuts chosen in Settings ▸ Keyboard, by command (none, one or more); the others are Quire's (hotkeys.ts). */
   keys: CustomKeys;
 }
 
@@ -98,8 +98,7 @@ export function parsePrefs(raw: string | null): Prefs {
     // 10 pt was the default before documents were typeset, stored with every other preference:
     // it meant "the default", not a choice
     if (stored.size === 10) stored.size = 0;
-    const keys = stored.keys && typeof stored.keys === "object" ? Object.entries(stored.keys) : [];
-    stored.keys = Object.fromEntries(keys.filter(([, k]) => k === "" || (typeof k === "string" && isShortcut(k))));
+    stored.keys = storedKeys(stored.keys);
     return stored;
   } catch {
     return { ...DEFAULTS, keys: {} };

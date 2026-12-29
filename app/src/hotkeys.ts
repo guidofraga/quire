@@ -1,12 +1,14 @@
 // The shortcuts in use: Quire's own (shortcuts.ts) with those chosen in Settings ▸ Keyboard over
 // them. Everything that shows a shortcut asks here, so it says what the keys really do.
-import { createSignal } from "solid-js";
+import { createMemo, createRoot, createSignal } from "solid-js";
 import { isMac, isTauri, isWeb } from "./api";
 import { prefs, setPref } from "./settings";
 import {
   accelerator,
   chosenKeys,
   commandFor,
+  commandsWith,
+  type CustomKeys,
   defaultKeys,
   fixedUse,
   type Keys,
@@ -19,15 +21,28 @@ import {
 /** Shortcuts a browser keeps for itself (new window, private window, print, reopen tab): they never reach the page. */
 const WEB_RESERVED = new Set(["new", "new_from_template", "page_view", "insert_text"]);
 
-/** A command's keys, written as a Mac's ("⌥⌘T"), or "" when it has none. */
-export function keysOf(id: string): string {
-  // read by name, so what shows it is drawn again when it changes (hasOwn is not followed)
-  const own = prefs.keys[id];
-  if (own !== undefined) return own;
+/** What the user chose, read once each time it changes: the store follows every read, and showing the keys takes many. */
+const chosen = createRoot(() =>
+  createMemo<CustomKeys>(() => Object.fromEntries(Object.entries(prefs.keys).map(([id, keys]) => [id, [...keys]]))),
+);
+
+/** The keys a command comes with, here. */
+function ownKeys(id: string): string[] {
   // on the web the browser takes these before the page: none is better than one that does something else
-  if (isWeb && WEB_RESERVED.has(id)) return "";
-  return defaultKeys(id, isMac) || textKeys(id);
+  const keys = isWeb && WEB_RESERVED.has(id) ? "" : defaultKeys(id, isMac) || textKeys(id);
+  return keys ? [keys] : [];
 }
+
+/** All the keys of a command, written as a Mac's ("⌥⌘T"). */
+export function allKeys(id: string): readonly string[] {
+  return chosen()[id] ?? ownKeys(id);
+}
+
+/** The command that runs when `keys` are pressed, or "". */
+export const runs = (keys: string) => commandFor(keys, isMac, chosen());
+
+/** The keys to show for a command: the first that run it, not another that has them too, or "". */
+export const keysOf = (id: string): string => allKeys(id).find((k) => [id, ""].includes(runs(k))) ?? "";
 
 /** The same in the words of the keyboard in use ("Ctrl+Alt+T"). */
 export const keyLabel = (id: string) => shortcutLabel(keysOf(id), isMac);
@@ -35,55 +50,82 @@ export const keyLabel = (id: string) => shortcutLabel(keysOf(id), isMac);
 /** A tooltip: the name, with the command's keys when it has any. */
 export const withKeys = (name: string, id: string) => (keysOf(id) ? `${name} (${keyLabel(id)})` : name);
 
-/** Whether the user chose this command's keys (or took them away). */
-export const isCustom = (id: string) => prefs.keys[id] !== undefined;
+/** Whether the user changed this command's keys. */
+export const isCustom = (id: string) => chosen()[id] !== undefined;
 
 /**
- * The command shown with `keys` now, other than `id`, or "". Another way to press a shortcut
- * (⇧⌘= zooms in too) has no owner to ask: the new command only covers it.
+ * The other commands that show `keys` too. Another way to press a shortcut (⇧⌘= zooms in too) is
+ * not shown, so it is no conflict: the command given it only covers it.
  */
-export function ownerOf(keys: string, id: string): string {
-  const owner = commandFor(keys, isMac, prefs.keys);
-  return owner && owner !== id && keysOf(owner) === keys ? owner : "";
-}
+export const alsoWith = (keys: string, id: string) =>
+  commandsWith(keys, isMac, chosen()).filter((other) => other !== id && allKeys(other).includes(keys));
 
 export const fixedKeys = (keys: string) => fixedUse(keys, isMac, !isTauri);
 
-/** Give `id` these keys ("": none), taking them from the command that has them. */
-export function setKeys(id: string, keys: string) {
-  const next = { ...prefs.keys };
-  const owner = keys ? ownerOf(keys, id) : "";
-  if (owner) next[owner] = "";
-  if (keys === defaultKeys(id, isMac)) delete next[id];
-  else next[id] = keys;
+function change(id: string, keys: readonly string[]) {
+  const next = { ...chosen() };
+  const own = ownKeys(id);
+  if (keys.length === own.length && keys.every((k) => own.includes(k))) delete next[id];
+  else next[id] = [...keys];
   setPref("keys", next);
 }
 
-export const resetKeys = () => setPref("keys", {});
+/** Give `id` these keys too, or in the place of `old`. Another command that has them keeps them too: `runs` says which one they run. */
+export function addKeys(id: string, keys: string, old = "") {
+  if (old === keys) return;
+  const list = allKeys(id).filter((k) => k !== keys);
+  const at = list.indexOf(old);
+  if (at < 0) list.push(keys);
+  else list[at] = keys;
+  // the last given runs, so it goes to the end, even when it was there
+  if (alsoWith(keys, id).length && isCustom(id)) {
+    const { [id]: _moved, ...others } = chosen();
+    setPref("keys", others);
+  }
+  change(id, list);
+}
 
-/** The chosen keys as the native menu writes them. */
-export const menuKeys = () =>
-  Object.fromEntries(Object.entries(prefs.keys).map(([id, keys]) => [id, accelerator(keys, isMac)]));
+export const removeKeys = (id: string, keys: string) =>
+  change(
+    id,
+    allKeys(id).filter((k) => k !== keys),
+  );
+
+/** Back to the keys Quire comes with: of one command, or of all. */
+export function resetKeys(id?: string) {
+  const { [id ?? ""]: _own, ...others } = chosen();
+  setPref("keys", id ? others : {});
+}
+
+/** The keys in use, for the commands of the native menu where they are not the menu's own. */
+export function menuKeys(): Record<string, string> {
+  const ids = new Set(Object.entries(chosen()).flatMap(([id, keys]) => [id, ...keys.flatMap((k) => alsoWith(k, id))]));
+  return Object.fromEntries(
+    [...ids].filter((id) => keysOf(id) !== defaultKeys(id, isMac)).map((id) => [id, accelerator(keysOf(id), isMac)]),
+  );
+}
+
+/** The command Settings ▸ Keyboard opens at, when ⌘K asked for its keys. */
+export const [wanted, setWanted] = createSignal("");
 
 // ---------------------------------------------------------------------------
 // Choosing keys
 // ---------------------------------------------------------------------------
 
 type Pressed = ReturnType<typeof chosenKeys> | "cancel" | "clear";
-/** The command whose keys are being chosen: the next press is its shortcut, and runs nothing. */
-export const [choosing, setChoosing] = createSignal<string | null>(null);
-let onPressed: (id: string, p: Pressed) => void = () => {};
+/** The command being given keys, and those they replace ("" for one more): the next press is its shortcut, and runs nothing. */
+export const [choosing, setChoosing] = createSignal<{ id: string; old: string } | null>(null);
+let onPressed: (p: Pressed) => void = () => {};
 
-export function chooseKeys(id: string, done: typeof onPressed) {
+export function chooseKeys(id: string, old: string, done: typeof onPressed) {
   onPressed = done;
-  setChoosing(id);
+  setChoosing({ id, old });
 }
 
 function press(p: Pressed) {
-  const id = choosing();
-  if (id === null) return;
+  if (!choosing()) return;
   setChoosing(null);
-  onPressed(id, p);
+  onPressed(p);
 }
 
 /** Takes the shortcuts pressed while the search of Settings ▸ Keyboard has the focus: they are looked

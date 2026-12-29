@@ -12,7 +12,7 @@ import {
   onMount,
   Show,
 } from "solid-js";
-import { arrowFocus, modalsOpen, useModal } from "./a11y";
+import { arrowFocus, covered, modalsOpen, useModal } from "./a11y";
 import { api, isMac, isWeb, type TemplateInfo } from "./api";
 import { Icon, type IconName } from "./icons";
 import logoUrl from "./assets/logo-mark.png";
@@ -105,7 +105,7 @@ function Screen(props: Props) {
   const close = () => setWelcomeOpen(false);
   // Esc closes it wherever focus is (at launch nothing in it has focus yet)
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || covered(el)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     close();

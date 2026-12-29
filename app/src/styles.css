@@ -3799,7 +3799,7 @@ button.insp-stat:hover {
 /* Settings ▸ Keyboard: the search stays at the top while the list goes under it */
 /* the title and the search stay over the rows; -1 × the pane's own padding, so that none shows above */
 .pane-body:has(.keyboard) {
-  scroll-padding-top: calc(var(--line-title) + var(--control-l) + var(--space-8));
+  scroll-padding-top: calc(var(--line-title) + var(--control-l) + var(--control-s) + var(--space-8) + var(--space-2));
 }
 
 .pane-body:has(.keyboard) .pane-title {
@@ -3962,8 +3962,16 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 .key-name {
-  flex: 1;
+  flex: 1 0 25%;
   min-width: 0;
+}
+
+/* with many, they go on in more lines: the + keeps its place */
+.key-sets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-1);
 }
 
 .key-button {
@@ -3987,15 +3995,67 @@ input[type="search"]::-webkit-search-cancel-button {
   padding: 0;
 }
 
-.key-row.choosing .key-button {
+.key-button.key-choosing {
   padding: 0 var(--space-1);
+  color: var(--accent-text);
 }
 
-.key-row:not(.choosing) .key-button:hover {
+.key-button:not(.key-choosing):hover,
+.key-remove:hover {
   background: var(--button-hover);
 }
 
-.key-row.choosing .key-button {
+/* one shortcut: its keys, and the × that takes it away */
+.key-set {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.key-remove {
+  display: inline-flex;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--muted);
+}
+
+/* keys another command has too */
+.key-set.conflict kbd {
+  border-color: var(--error-ink);
+  color: var(--error-ink);
+}
+
+.key-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+}
+
+.key-filter {
+  height: var(--control-s);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--chrome-ink);
+  font: var(--text-small) / var(--line-small) var(--font-ui);
+}
+
+.key-filter:hover {
+  background: var(--button-hover);
+}
+
+.key-filter.conflict {
+  border-color: var(--error-ink);
+  color: var(--error-ink);
+}
+
+.key-filter[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent-text);
 }
 
@@ -4040,6 +4100,11 @@ input[type="search"]::-webkit-search-cancel-button {
   font-size: var(--text-small);
   line-height: var(--line-small);
   color: var(--muted);
+}
+
+.key-note .insp-button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .key-note + .key-note {
@@ -5436,6 +5501,12 @@ table.sheet.formatted tbody td.filled.filled {
   color: var(--muted);
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
+}
+
+.palette-keys {
+  display: grid;
+  flex: none;
+  place-items: center;
 }
 
 .palette-item.active .palette-hint {
