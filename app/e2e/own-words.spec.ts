@@ -1,5 +1,6 @@
 // End to end: what a document prints by itself ("1 of 8 failing", ✗, page numbers) is the user's to
 // word, or to leave out.
+import { audit } from "./axe";
 import { pane } from "./pane";
 import { expect, type Page, test } from "./test";
 
@@ -34,6 +35,7 @@ test("the overall result of a summary is worded in the Inspector, emptied, and r
   await field.press("Enter");
   await expect(summary(page).locator(".checks-total")).toHaveCount(0);
   await expect(field).toHaveAttribute("placeholder", "Not shown");
+  await audit(page, "a word emptied", ".inspector");
 
   await inspector.getByRole("button", { name: "Restore the default text" }).click();
   await expect(summary(page).locator(".checks-total")).toHaveText("1 of 8 failing");

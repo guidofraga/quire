@@ -2932,6 +2932,12 @@ button.insp-stat:hover {
   text-align: left;
 }
 
+/* one that takes nothing away */
+.insp-link.plain {
+  color: var(--chrome-ink);
+  text-decoration: underline;
+}
+
 .insp-bg {
   display: flex;
   gap: var(--space-2);

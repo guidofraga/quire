@@ -65,7 +65,7 @@ export function WordFields(props: { words: readonly OwnWord[] }) {
       </For>
       <Show when={changed()}>
         <button
-          class="insp-link"
+          class="insp-link plain"
           onClick={() => setWords(Object.fromEntries(props.words.map((key) => [key, undefined])))}
         >
           {t("words.reset")}
