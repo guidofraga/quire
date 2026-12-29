@@ -153,6 +153,8 @@ export function KeyboardPane() {
   /** Give `id` the keys, in the place of `old` when there is one, or say why not. */
   const give = (id: string, keys: string, old: string) => {
     const fixed = keys === defaultKeys(id, isMac) ? null : fixedKeys(keys);
+    if (fixed === "keyboard.fixed.arrows")
+      return setNote({ id, text: t("keyboard.arrows", { keys: shown(keys), other: shown(`⌥⌘${keys.at(-1)}`) }) });
     if (fixed)
       return setNote({ id, text: t("keyboard.fixed", { keys: shown(keys), use: t(fixed).replace(/…$/, "") }) });
     addKeys(id, keys, old);

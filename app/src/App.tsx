@@ -1255,6 +1255,8 @@ function desktopShortcuts(e: KeyboardEvent) {
   // a header or footer being edited has no undo of its own: runCommand does it
   if (EDITOR_KEYS.has(id) && (state.editing || focusedTextField())) return;
   e.preventDefault();
+  // the page and the editors move with the arrows whatever else is held
+  if (e.key.startsWith("Arrow")) e.stopImmediatePropagation();
   runOnce(id, "page");
 }
 
@@ -1287,11 +1289,14 @@ let ranWhileEditing: KeyboardEvent | null = null;
  * and not the document. Only with the system's own key: Ctrl+E in a field on a Mac is the end of the line.
  */
 function editingShortcuts(e: KeyboardEvent) {
-  if (!state.editing) return;
+  // the page and the editors move with the arrows whatever else is held: a shortcut with one comes first
+  const arrow = e.key.startsWith("Arrow");
+  if (!state.editing && !arrow) return;
   const id = shortcutCommand(e, isMac, false, prefs.keys);
   if (!id || EDITOR_KEYS.has(id) || !((isMac ? e.metaKey : e.ctrlKey) || isCustom(id))) return;
   ranWhileEditing = e;
   e.preventDefault();
+  if (arrow) e.stopImmediatePropagation();
   runCommand(id);
 }
 

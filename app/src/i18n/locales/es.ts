@@ -1183,7 +1183,8 @@ export default {
     "keyboard.fixed": "{keys} es siempre {use}. Elige otras teclas.",
     "keyboard.take": "Usar solo aquí",
     "keyboard.typed": "Esa tecla escribe un carácter en este teclado. Elige otras teclas.",
-    "keyboard.form": "Usa {mod} o {alt} con una letra o un número, con {shift} si quieres, o una tecla de F1 a F12.",
+    "keyboard.form":
+      "Usa {mod} o {alt} con una letra o un número, con {shift} si quieres, {mod} y {alt} con una flecha, o una tecla de F1 a F12.",
     "keyboard.shift": "{shift} con una letra escribe mayúscula. Añade {mod} o {alt}.",
     "keyboard.browserNote":
       "El navegador se queda con algunas teclas con {mod}: {alt} con una letra suele llegar a Quire.",
@@ -1204,6 +1205,8 @@ export default {
     "keyboard.fixed.menu": "Menú contextual",
     "keyboard.fixed.browser": "un atajo del navegador",
     "keyboard.fixed.greek": "Letra griega",
+    "keyboard.fixed.arrows": "Mover el cursor o la selección",
+    "keyboard.arrows": "{keys} ya mueve el cursor o lo que está seleccionado. {other} está libre.",
     "settings.latex": "Atajos de LaTeX (\\alpha → α)",
     "settings.mathEditor": "Editor de fórmulas",
     "settings.mathInPlace": "En su sitio (con formato)",

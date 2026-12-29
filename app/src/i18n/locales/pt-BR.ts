@@ -1155,7 +1155,8 @@ export default {
     "keyboard.fixed": "{keys} é sempre {use}. Escolha outras teclas.",
     "keyboard.take": "Usar só aqui",
     "keyboard.typed": "Essa tecla escreve um caractere neste teclado. Escolha outras teclas.",
-    "keyboard.form": "Use {mod} ou {alt} com uma letra ou um número, com {shift} se quiser, ou uma tecla de F1 a F12.",
+    "keyboard.form":
+      "Use {mod} ou {alt} com uma letra ou um número, com {shift} se quiser, {mod} e {alt} com uma seta, ou uma tecla de F1 a F12.",
     "keyboard.shift": "{shift} com uma letra escreve maiúscula. Junte {mod} ou {alt}.",
     "keyboard.browserNote": "O navegador guarda algumas teclas com {mod}: {alt} com uma letra costuma chegar ao Quire.",
     "keyboard.noteChange": "Pressione as novas teclas. Backspace: tirar. Esc: cancelar.",
@@ -1175,6 +1176,8 @@ export default {
     "keyboard.fixed.menu": "Menu de contexto",
     "keyboard.fixed.browser": "um atalho do navegador",
     "keyboard.fixed.greek": "Letra grega",
+    "keyboard.fixed.arrows": "Mover o cursor ou a seleção",
+    "keyboard.arrows": "{keys} já move o cursor ou o que está selecionado. {other} está livre.",
     "settings.latex": "Atalhos LaTeX (\\alpha → α)",
     "settings.mathEditor": "Editor de fórmulas",
     "settings.mathInPlace": "No lugar (diagramado)",

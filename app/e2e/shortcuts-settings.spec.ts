@@ -39,6 +39,39 @@ test("the sidebar and the Inspector are found by where they are", async ({ page 
   await expect(page.locator(".inspector")).toBeVisible();
 });
 
+test("an arrow with ⌥⌘ is a shortcut, on the page, in a formula and with something selected", async ({ page }) => {
+  await keyboard(page);
+  await add(page, "toggle_inspector").click();
+  await page.keyboard.press("Meta+ArrowRight");
+  await expect(note(page, "toggle_inspector")).toContainText(
+    "⌘→ already moves the cursor or what is selected. ⌥⌘→ is free.",
+  );
+  await add(page, "toggle_inspector").click();
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(keys(page, "toggle_inspector")).toHaveText(["⌥⌘I", "⌥⌘→"]);
+  await page.keyboard.press("Escape");
+  const inspector = page.locator(".inspector");
+  await expect(inspector).toHaveClass(/collapsed/);
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(inspector).not.toHaveClass(/collapsed/);
+  await page.mouse.click(500, 300);
+  await page.keyboard.type("a:=12");
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(inspector).toHaveClass(/collapsed/);
+  await page.keyboard.press("Escape");
+  const region = page.locator(".region.math");
+  await expect(region).toHaveClass(/selected/);
+  // where it is in the document: on the screen the page moves as the Inspector slides
+  const place = () => region.evaluate((el) => [(el as HTMLElement).style.left, (el as HTMLElement).style.top]);
+  const before = await place();
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(inspector).not.toHaveClass(/collapsed/);
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(inspector).toHaveClass(/collapsed/);
+  // the arrow moved nothing
+  expect(await place()).toEqual(before);
+});
+
 test("a command without a shortcut gets one, by keyboard, and keeps it", async ({ page }) => {
   const dialog = await keyboard(page);
   await dialog.getByRole("searchbox", { name: "Search, or press a shortcut" }).fill("solve");

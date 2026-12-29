@@ -1169,7 +1169,8 @@ const messages = {
   "keyboard.fixed": "{keys} is always {use}. Choose other keys.",
   "keyboard.take": "Use it only here",
   "keyboard.typed": "That key types a character on this keyboard. Choose other keys.",
-  "keyboard.form": "Use {mod} or {alt} with a letter or a number, with {shift} if you like, or one of F1 to F12.",
+  "keyboard.form":
+    "Use {mod} or {alt} with a letter or a number, with {shift} if you like, {mod} and {alt} with an arrow, or one of F1 to F12.",
   "keyboard.shift": "{shift} with a letter writes a capital. Add {mod} or {alt}.",
   "keyboard.browserNote": "The browser keeps some {mod} keys for itself: {alt} with a letter usually reaches Quire.",
   "keyboard.noteChange": "Press the new keys. Backspace: remove. Esc: cancel.",
@@ -1189,6 +1190,8 @@ const messages = {
   "keyboard.fixed.menu": "Context Menu",
   "keyboard.fixed.browser": "a shortcut of the browser",
   "keyboard.fixed.greek": "Greek Letter",
+  "keyboard.fixed.arrows": "Move the Cursor or the Selection",
+  "keyboard.arrows": "{keys} already moves the cursor or what is selected. {other} is free.",
   "settings.latex": "LaTeX shortcuts (\\alpha → α)",
   "settings.mathEditor": "Math editor",
   "settings.mathInPlace": "In place (typeset)",

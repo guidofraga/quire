@@ -134,6 +134,9 @@ export type CustomKeys = Record<string, string[]>;
 const keepsDefault = (id: string, mac: boolean, custom: CustomKeys) =>
   !Object.hasOwn(custom, id) || custom[id].includes(defaultKeys(id, mac));
 
+const ARROWS: Record<string, string> = { ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
+const ARROW = /[←→↑↓]$/;
+
 /**
  * A key press as a shortcut is written ("⌥⇧⌘K"), or "" when it can't be one: ⌘ (Ctrl) or ⌥ (Alt),
  * alone or with others, and a key; or a function key. `either` takes Ctrl or ⌘ on any system.
@@ -143,6 +146,7 @@ export function pressedKeys(e: Keys, mac: boolean, either = false): string {
   const mods = (e.altKey ? "⌥" : "") + (e.shiftKey ? "⇧" : "") + (main ? "⌘" : "");
   if (/^F([1-9]|1[0-2])$/.test(e.key)) return mods + e.key;
   if (isAltGr(e)) return "";
+  if (ARROWS[e.key] && (main || e.altKey)) return mods + ARROWS[e.key];
   // ⌥ with no other: only the user's own shortcuts have it, as on a Mac it types characters (⌥S is ß)
   if (!main && (!e.altKey || e.ctrlKey || e.metaKey || e.getModifierState?.("AltGraph"))) return "";
   // the letter the key types, so shortcuts follow the keyboard's layout (Ctrl+S is the S key
@@ -202,8 +206,9 @@ export function storedKeys(stored: unknown): CustomKeys {
   return out;
 }
 
-/** Whether `keys` are written as a shortcut someone can choose. */
-export const isShortcut = (keys: string) => /^((⌥?⇧?⌘|⌥⇧?)[A-Z0-9]|⌘[\\=\-',/]|⌥?⇧?⌘?F([1-9]|1[0-2]))$/.test(keys);
+/** Whether `keys` are written as a shortcut someone can choose. An arrow has to have ⌥⌘: the others move or select. */
+export const isShortcut = (keys: string) =>
+  /^((⌥?⇧?⌘|⌥⇧?)[A-Z0-9]|⌥⇧?⌘[←→↑↓]|⌘[\\=\-',/]|⌥?⇧?⌘?F([1-9]|1[0-2]))$/.test(keys);
 
 /** A key press while a shortcut is being chosen: the keys, or why they can't be ("typed": it writes a
  *  character or an accent; "shift": ⇧ alone writes a capital). */
@@ -212,6 +217,8 @@ export function chosenKeys(e: Keys, mac: boolean): { keys: string } | { no: "typ
   if (mac && e.ctrlKey) return { no: "form" };
   if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && [...e.key].length === 1) return { no: "shift" };
   const keys = pressedKeys(e, mac);
+  // those that move are said to be taken (`fixedUse`)
+  if (ARROW.test(keys)) return { keys };
   // a sign is known by its place on a US keyboard: elsewhere the key would be shown as another
   const sign = keys && !/[A-Z0-9]$/.test(keys);
   return isShortcut(keys) && !(sign && !keys.endsWith(e.key)) ? { keys } : { no: "form" };
@@ -262,6 +269,8 @@ export function heldKeys(e: Keys, mac: boolean): string {
 export function searchedKeys(e: Keys, mac: boolean): string {
   if (isAltGr(e) || (e.key === "Dead" && !e.metaKey)) return "";
   const keys = pressedKeys(e, mac).replace("Enter", "↩");
+  // ⌘→ and the like move in the search as in any field
+  if (ARROW.test(keys) && !isShortcut(keys)) return "";
   if (mac ? Object.hasOwn(FIXED_MAC, keys) : keys === "⌥F4") return "";
   return writtenKeys(keys, mac);
 }
@@ -310,6 +319,7 @@ const BROWSERS = new Set(["⌘N", "⇧⌘N", "⌘T", "⇧⌘T", "⌘W", "⇧⌘W
 /** What `keys` always do, so that no command can have them, or null. */
 export function fixedUse(keys: string, mac: boolean, browser: boolean): Key | null {
   if (browser && BROWSERS.has(keys)) return "keyboard.fixed.browser";
+  if (ARROW.test(keys) && !isShortcut(keys)) return "keyboard.fixed.arrows";
   return FIXED[keys] ?? (mac ? FIXED_MAC : FIXED_OTHER)[keys] ?? null;
 }
 
@@ -320,7 +330,8 @@ export function fixedUse(keys: string, mac: boolean, browser: boolean): Key | nu
 export function accelerator(keys: string, mac: boolean): string {
   if (!isShortcut(keys) || (!mac && keys.includes("⌥"))) return "";
   const has = (k: string, name: string) => (keys.includes(k) ? `${name}+` : "");
-  const key = keys.replace(/[⌘⌥⇧]/g, "").replace("\\", "Backslash");
+  const arrow = Object.keys(ARROWS).find((k) => keys.endsWith(ARROWS[k]));
+  const key = arrow ?? keys.replace(/[⌘⌥⇧]/g, "").replace("\\", "Backslash");
   return has("⌘", "CmdOrCtrl") + has("⌥", "Alt") + has("⇧", "Shift") + key;
 }
 
