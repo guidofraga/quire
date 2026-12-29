@@ -367,3 +367,14 @@ test("Esc closes the dialog on top, not the one behind it", async ({ page }) => 
     if (n < 1) await expect(page.locator(".settings")).not.toHaveCount(0);
   }
 });
+
+test("the + and the × are in the middle of what the mouse lights up", async ({ page }) => {
+  await keyboard(page);
+  for (const button of [add(page, "insert_plot"), row(page, "insert_plot").locator(".key-remove")]) {
+    const off = await button.evaluate((el) => {
+      const [out, sign] = [el, el.querySelector("svg")!].map((n) => n.getBoundingClientRect());
+      return [out.left + out.right - sign.left - sign.right, out.top + out.bottom - sign.top - sign.bottom];
+    });
+    for (const d of off) expect(Math.abs(d)).toBeLessThan(1);
+  }
+});

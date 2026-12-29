@@ -3991,8 +3991,8 @@ input[type="search"]::-webkit-search-cancel-button {
   font: var(--text-small) / var(--line-small) var(--font-ui);
 }
 
-/* the + stands under the middle of the last key of the rows that have one */
-.key-button.none {
+.key-add {
+  flex: none;
   justify-content: center;
   padding: 0;
 }
