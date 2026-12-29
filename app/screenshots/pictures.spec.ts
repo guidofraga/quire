@@ -188,6 +188,65 @@ test("notebooks: a course's notes in sections", async ({ page }) => {
   await both(page, "notebooks");
 });
 
+// for docs/features.md and the notes of a release
+const run = (page: Page, command: string) =>
+  page.evaluate(
+    (c) => (window as unknown as { __quire: { runCommand(c: string): void } }).__quire.runCommand(c),
+    command,
+  );
+
+test("panels: a value changed in the sidebar, over the checks that follow it", async ({ page }) => {
+  await open(page, docs.beam, [1000, 700]);
+  const rail = page.locator(".rail");
+  await rail.getByRole("button", { name: "Variables" }).click();
+  await rail.getByRole("button", { name: "Checks" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open Below" }).click();
+  await settled(page);
+  await both(page, "panels");
+});
+
+test("shortcuts: every command and its keys", async ({ page }) => {
+  await open(page, docs.beam, [1000, 700]);
+  await page.keyboard.press("Meta+,");
+  await page.getByRole("dialog").getByRole("tab", { name: "Keyboard" }).click();
+  await page.locator(".rail").evaluate((el) => (el as HTMLElement).blur());
+  await settled(page);
+  await both(page, "shortcuts");
+});
+
+test("typing: what a line of math can become, from the keyboard", async ({ page }) => {
+  const at = (x: number, y: number) => [x, y];
+  const doc = {
+    format: "quire/1",
+    meta: { title: "Hanger" },
+    page: { view: "canvas" },
+    regions: [
+      { id: "h", kind: "text", at: at(36, 36), text: "# Hanger" },
+      { id: "n", kind: "math", at: at(36, 90), expr: "N := 85 kN" },
+      { id: "f", kind: "math", at: at(36, 126), expr: "f.y := 355 MPa" },
+      {
+        id: "t",
+        kind: "table",
+        at: at(396, 90),
+        name: "bars",
+        header: { row: true },
+        rows: [
+          ["Bar", "A"],
+          ["16 mm", "201 mm^2"],
+          ["20 mm", "314 mm^2"],
+          ["25 mm", "491 mm^2"],
+        ],
+      },
+    ],
+  };
+  await open(page, bundle("Hanger", doc as unknown as Doc), SMALL);
+  await page.mouse.click(130, 240);
+  await page.keyboard.type("bar:\\");
+  await expect(page.locator(".completion-item").first()).toBeVisible();
+  await page.waitForTimeout(600);
+  await both(page, "typing");
+});
+
 test("report: a cover and the pages behind it", async ({ page }) => {
   const filled = readFileSync(join(root, `${templates}/beam.json`), "utf8")
     .replaceAll("Project name", "Riverside library")
@@ -202,25 +261,20 @@ test("report: a cover and the pages behind it", async ({ page }) => {
     revisions: [{ rev: "A", date: "2026-03-02", description: "Issued for approval", by: "A. Engineer" }],
   };
   await open(page, bundle("Simply supported steel beam", doc), [1000, 1250]);
-  const run = (command: string) =>
-    page.evaluate(
-      (c) => (window as unknown as { __quire: { runCommand(c: string): void } }).__quire.runCommand(c),
-      command,
-    );
-  await run("insert_cover_report");
+  await run(page, "insert_cover_report");
   await page.waitForTimeout(400);
   await page.keyboard.press("Escape");
-  await run("zoom_reset");
+  await run(page, "zoom_reset");
   // the cover's table, filled in
   await page.evaluate(() => {
     const cover = document.querySelector("table")!;
     const values = ["Riverside library", "Example Council", "CALC-STR-002", "A. Engineer", "2026-03-02"];
     [...cover.rows].forEach((row, i) => (row.cells[1].textContent = values[i]));
   });
-  // as printed: without the lines that show the margins and the breaks
+  // as printed: without the insertion point and the lines that show the margins and the breaks
   await page.addStyleTag({
     content:
-      ".page-guides, .content-box, .pagebreak-mark, .toast, .view-pill, .toolbar { visibility: hidden !important }",
+      ".caret, .page-guides, .content-box, .pagebreak-mark, .toast, .view-pill, .toolbar { visibility: hidden !important }",
   });
   const sheets: string[] = [];
   for (let n = 0; n < 3; n++) {

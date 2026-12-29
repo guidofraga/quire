@@ -64,7 +64,7 @@ The web version is separate: `.github/workflows/pages.yml` publishes it to https
 
 ## 3. Release notes
 
-Written for users, not developers: what they can do now, in their words. Lead with the headline feature in one sentence. Don't present updating as news: the app already tells people about it.
+Written for users, not developers: what they can do now, in their words. Lead with the headline feature in one sentence. Say how to reach each feature, and what works differently from before. A picture helps where the feature is something to see: `npm run screenshots` takes them (`app/screenshots/pictures.spec.ts`), `site/build-images.sh` puts them in `docs/images/`, and the notes link to them by the tag, so they never change: `https://raw.githubusercontent.com/guidofraga/quire/v0.1.12/docs/images/panels.webp`. Don't present updating as news: the app already tells people about it.
 
 ```markdown
 Quire 0.1.12 brings …: one sentence on what's new and why it matters.

@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 for f in shots/*.png; do
   name=$(basename "$f" .png)
   case $name in
+    # only for docs/features.md and the notes of a release
+    panels*|shortcuts*|typing*) ;;
     readme-social*) sips -s format jpeg -s formatOptions 88 -Z 1200 "$f" --out img/social.jpg >/dev/null ;;
     readme-report*)
       cwebp -quiet -q 86 -resize 1800 0 "$f" -o "../docs/images/${name#readme-}.webp"
