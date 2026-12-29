@@ -1,6 +1,6 @@
 // Document settings and Page setup: the document-wide fields, in dialogs of their own.
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { useModal } from "./a11y";
+import { covered, useModal } from "./a11y";
 import { addBackground, pickAsset, setDocumentDisplay } from "./actions";
 import { documentDisplay, type ResultDisplay } from "./resultDisplay";
 import { joined } from "./fields";
@@ -577,7 +577,7 @@ export function openPageSetup() {
 /** Edits apply as they are made, so the only button is Close. */
 function SetupDialog(props: { id: string; title: string; close: () => void; panes: Pane[] }) {
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !covered(el)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       props.close();

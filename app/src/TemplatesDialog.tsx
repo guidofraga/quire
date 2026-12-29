@@ -2,7 +2,7 @@
 import { templateDescription, templateName } from "./templateNames";
 import { createEffect, createResource, createRoot, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { unwrap } from "solid-js/store";
-import { useModal } from "./a11y";
+import { covered, useModal } from "./a11y";
 import { api, confirmDeleteTemplate, isTauri, isWeb, TEMPLATE_CATEGORIES, type TemplateInfo } from "./api";
 import { flash, localized, state } from "./store";
 import { openTemplate } from "./openTemplate";
@@ -48,7 +48,7 @@ function Dialog(props: Props & { mode: "new" | "save" }) {
     setTemplates(null);
   };
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !covered(el)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       close();

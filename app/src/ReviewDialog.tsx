@@ -1,7 +1,7 @@
 // File ▸ Review and Sign-Off…: who prepared, checked and approved the document, and its
 // revisions (review.ts).
 import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { announce, useModal } from "./a11y";
+import { announce, covered, useModal } from "./a11y";
 import { isWeb } from "./api";
 import { Field } from "./controls";
 import { setHistoryOpen } from "./history";
@@ -50,7 +50,7 @@ function Dialog() {
   let nameInput!: HTMLInputElement;
   useModal(() => el);
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || covered(el)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     close();

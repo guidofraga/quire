@@ -2,7 +2,7 @@
 // since each one, and putting one back.
 import { createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { unwrap } from "solid-js/store";
-import { announce, useModal } from "./a11y";
+import { announce, covered, useModal } from "./a11y";
 import { api, type Version } from "./api";
 import { compare } from "./compare";
 import { Differences } from "./Differences";
@@ -48,7 +48,7 @@ function Dialog(props: { onCopy: (doc: Doc) => Promise<boolean> }) {
   );
 
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || covered(el)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (naming()) setNaming(false);

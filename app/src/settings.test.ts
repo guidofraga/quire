@@ -55,20 +55,25 @@ describe("new documents' font", () => {
 
 describe("shortcuts chosen in Settings ▸ Keyboard", () => {
   it("are kept, without what isn't a shortcut", () => {
-    const keys = { insert_plot: "⌘D", duplicate: "", save: "S", open: 3, help: "F5" };
-    expect(parsePrefs(JSON.stringify({ keys })).keys).toEqual({ insert_plot: "⌘D", duplicate: "", help: "F5" });
+    const keys = { insert_plot: ["⌘D", "F5", "F5", "D", 4], duplicate: [], save: ["S"], open: 3, help: ["⇧⌘/", "F4"] };
+    // a default is kept with those added to it, even one that can't be chosen
+    const kept = { insert_plot: ["⌘D", "F5"], duplicate: [], help: ["⇧⌘/", "F4"] };
+    expect(parsePrefs(JSON.stringify({ keys })).keys).toEqual(kept);
+    // when a command had one shortcut, it was stored alone
+    const one = { insert_plot: "⌘D", duplicate: "", save: "S" };
+    expect(parsePrefs(JSON.stringify({ keys: one })).keys).toEqual({ insert_plot: ["⌘D"], duplicate: [] });
     for (const bad of [null, "x", 4, ["⌘D", 2]]) expect(() => parsePrefs(JSON.stringify({ keys: bad }))).not.toThrow();
     expect(parsePrefs(JSON.stringify({ keys: null, theme: "dark" }))).toMatchObject({ keys: {}, theme: "dark" });
   });
 
   it("are replaced whole, one put back to the default included, and go with all defaults", () => {
-    setPref("keys", { insert_plot: "⌘D", duplicate: "" });
-    setPref("keys", { duplicate: "" });
-    expect({ ...prefs.keys }).toEqual({ duplicate: "" });
+    setPref("keys", { insert_plot: ["⌘D"], duplicate: [] });
+    setPref("keys", { duplicate: [] });
+    expect({ ...prefs.keys }).toEqual({ duplicate: [] });
     resetPrefs();
     expect({ ...prefs.keys }).toEqual({});
     // and the defaults were not changed by it
-    setPref("keys", { open: "F5" });
+    setPref("keys", { open: ["F5"] });
     expect(parsePrefs(null).keys).toEqual({});
     resetPrefs();
   });

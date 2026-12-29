@@ -2,7 +2,7 @@
 // install. The document travels inside the link (share.ts), so nothing is uploaded.
 import { createResource, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { unwrap } from "solid-js/store";
-import { useModal } from "./a11y";
+import { covered, useModal } from "./a11y";
 import { api, isTauri } from "./api";
 import { addressLinkStopped, hasImages, linkFor, WEB_URL } from "./share";
 import { commentsOf } from "./comments";
@@ -37,7 +37,7 @@ function Dialog() {
   const [copied, setCopied] = createSignal(false);
   const close = () => setShareOpen(false);
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !covered(el)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       close();

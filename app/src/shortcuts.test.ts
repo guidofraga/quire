@@ -7,6 +7,7 @@ import {
   writtenKeys,
   chosenKeys,
   commandFor,
+  commandsWith,
   defaultKeys,
   fixedUse,
   isShortcut,
@@ -294,7 +295,7 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
   });
 
   it("run the command they were given to, and no longer what they did", () => {
-    const custom = { insert_plot: "⌘D", duplicate: "" };
+    const custom = { insert_plot: ["⌘D"], duplicate: [] };
     expect(shortcutCommand(press("d", "KeyD"), false, false, custom)).toBe("insert_plot");
     // the plot's own keys are free, and other commands keep theirs
     expect(shortcutCommand(press("p", "KeyP", { altKey: true }), false, false, custom)).toBe("");
@@ -302,7 +303,7 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
   });
 
   it("take the other ways to press a shortcut with it", () => {
-    const custom = { zoom_in: "⌘J", help: "", find_next: "F4" };
+    const custom = { zoom_in: ["⌘J"], help: [], find_next: ["F4"] };
     expect(shortcutCommand(press("+", "Equal", { shiftKey: true }), false, false, custom)).toBe("");
     expect(shortcutCommand(press("F1", "F1", { ctrlKey: false }), false, false, custom)).toBe("");
     expect(shortcutCommand(press("F3", "F3", { ctrlKey: false }), false, false, custom)).toBe("");
@@ -310,7 +311,7 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
   });
 
   it("leave typing alone: AltGr, plain letters, the other system's key", () => {
-    const custom = { insert_plot3d: "⌥⌘Q", insert_solve: "⌘J" };
+    const custom = { insert_plot3d: ["⌥⌘Q"], insert_solve: ["⌘J"] };
     expect(shortcutCommand(press("@", "KeyQ", { altKey: true }), false, false, custom)).toBe("");
     expect(shortcutCommand(press("q", "KeyQ", { altKey: true }), false, false, custom)).toBe("insert_plot3d");
     expect(shortcutCommand(press("j", "KeyJ", { ctrlKey: false }), false, false, custom)).toBe("");
@@ -320,10 +321,31 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
   it("with ⌥ alone run only when chosen, and ⌃⌥ and AltGr are not ⌥", () => {
     const s = press("ß", "KeyS", { ctrlKey: false, altKey: true });
     expect(shortcutCommand(s, true)).toBe("");
-    expect(shortcutCommand(s, true, false, { insert_solve: "⌥S" })).toBe("insert_solve");
-    expect(shortcutCommand({ ...s, ctrlKey: true }, true, false, { insert_solve: "⌥S" })).toBe("");
+    expect(shortcutCommand(s, true, false, { insert_solve: ["⌥S"] })).toBe("insert_solve");
+    expect(shortcutCommand({ ...s, ctrlKey: true }, true, false, { insert_solve: ["⌥S"] })).toBe("");
     const altGr = { ...s, getModifierState: (k: string) => k === "AltGraph" };
-    expect(shortcutCommand(altGr, false, false, { insert_solve: "⌥S" })).toBe("");
+    expect(shortcutCommand(altGr, false, false, { insert_solve: ["⌥S"] })).toBe("");
+  });
+
+  it("can be more than one, the default and its other ways to press it kept with them", () => {
+    const custom = { zoom_in: ["⌘=", "⌘J"], help: ["⌥H"] };
+    const run = (e: Keys) => shortcutCommand(e, false, false, custom);
+    expect([run(press("=", "Equal")), run(press("+", "Equal", { shiftKey: true })), run(press("j", "KeyJ"))]).toEqual([
+      "zoom_in",
+      "zoom_in",
+      "zoom_in",
+    ]);
+    // the default taken away goes with its other ways
+    expect(run(press("F1", "F1", { ctrlKey: false }))).toBe("");
+  });
+
+  it("of two commands run the one that chose them, and of two that did the last", () => {
+    expect(commandFor("⌘D", true, { insert_plot: ["⌥⌘P", "⌘D"] })).toBe("insert_plot");
+    // more keys for the command they come with don't take them back
+    expect(commandFor("⌘D", true, { insert_plot: ["⌘D"], duplicate: ["⌘D", "⌘J"] })).toBe("insert_plot");
+    expect(commandFor("⌘J", true, { insert_plot: ["⌘J"], insert_solve: ["⌘J"] })).toBe("insert_solve");
+    expect(commandsWith("⌘D", true, { insert_plot: ["⌘D"] })).toEqual(["duplicate", "insert_plot"]);
+    expect(commandsWith("⌘D", true, { duplicate: [] })).toEqual([]);
   });
 
   it("are read from a press, or refused with the reason", () => {

@@ -14,6 +14,8 @@ export interface Pane {
 
 /** The pane each dialog showed last: it opens there again, until the app is closed. */
 const last = new Map<string, string>();
+/** Have the dialog open at this pane. */
+export const openAt = (dialog: string, pane: string) => void last.set(dialog, pane);
 
 export function Panes(props: { name: string; label: string; panes: Pane[] }) {
   const uid = createUniqueId();

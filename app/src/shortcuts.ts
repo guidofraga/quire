@@ -127,8 +127,12 @@ function builtIn(mac: boolean): Map<string, string> {
 }
 const BUILT_IN = { mac: builtIn(true), other: builtIn(false) };
 
-/** What the user chose, by command: its keys, or "" for none. A command left out keeps its default. */
-export type CustomKeys = Record<string, string>;
+/** What the user chose, by command: all its keys, or an empty list for none. A command left out keeps its default. */
+export type CustomKeys = Record<string, string[]>;
+
+/** Whether a command still has the keys it comes with, and with them the other ways to press them. */
+const keepsDefault = (id: string, mac: boolean, custom: CustomKeys) =>
+  !Object.hasOwn(custom, id) || custom[id].includes(defaultKeys(id, mac));
 
 /**
  * A key press as a shortcut is written ("⌥⇧⌘K"), or "" when it can't be one: ⌘ (Ctrl) or ⌥ (Alt),
@@ -162,15 +166,40 @@ export function shortcutCommand(e: Keys, mac: boolean, either = false, custom: C
   if (id) return id;
   // F1 and F3 whatever else is held
   const f = e.key === "F1" ? "help" : e.key === "F3" ? (e.shiftKey ? "find_prev" : "find_next") : "";
-  return Object.hasOwn(custom, f) ? "" : f;
+  return f && keepsDefault(f, mac, custom) ? f : "";
 }
 
-/** The command `keys` run, or "". A command given other keys leaves all of its own. */
+/**
+ * The command `keys` run, or "". When more than one has them, keys someone chose come before the
+ * default of another command, and of those the last given: `custom` is in that order.
+ */
 export function commandFor(keys: string, mac: boolean, custom: CustomKeys = {}): string {
   if (!keys) return "";
-  for (const id in custom) if (custom[id] === keys) return id;
+  let chosen = "";
+  for (const id in custom) if (custom[id].includes(keys) && keys !== defaultKeys(id, mac)) chosen = id;
+  if (chosen) return chosen;
   const id = BUILT_IN[mac ? "mac" : "other"].get(keys) ?? "";
-  return Object.hasOwn(custom, id) ? "" : id;
+  return id && keepsDefault(id, mac, custom) ? id : "";
+}
+
+/** Every command that shows `keys` as its own: more than one is a conflict. */
+export function commandsWith(keys: string, mac: boolean, custom: CustomKeys = {}): string[] {
+  const chosen = Object.keys(custom).filter((id) => custom[id].includes(keys));
+  const own = Object.keys(DEFAULTS).filter((id) => !Object.hasOwn(custom, id) && defaultKeys(id, mac) === keys);
+  return keys ? [...own, ...chosen] : [];
+}
+
+/** The chosen keys as they were stored, without what isn't a shortcut. One alone was a string at first. */
+export function storedKeys(stored: unknown): CustomKeys {
+  const out: CustomKeys = {};
+  if (!stored || typeof stored !== "object") return out;
+  for (const [id, value] of Object.entries(stored)) {
+    const list = Array.isArray(value) ? value : value === "" ? [] : [value];
+    const own = [defaultKeys(id, true), defaultKeys(id, false)];
+    const good = list.filter((k): k is string => typeof k === "string" && !!k && (isShortcut(k) || own.includes(k)));
+    if (good.length || !list.length) out[id] = [...new Set(good)];
+  }
+  return out;
 }
 
 /** Whether `keys` are written as a shortcut someone can choose. */

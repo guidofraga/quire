@@ -1,9 +1,9 @@
 // What the file system said about the open document: a banner for warnings from the last open or
 // save and for a file changed outside Quire, the dialog when a save finds the file changed, and
 // the list of warnings (see disk.ts).
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { useModal } from "./a11y";
+import { useEscape, useModal } from "./a11y";
 import {
   type Choice,
   conflict,
@@ -56,22 +56,10 @@ export function DiskNotices() {
   );
 }
 
-/** Esc closes, as everywhere; captured first so the page doesn't see it. */
-function useEscape(close: () => void) {
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    close();
-  };
-  onMount(() => window.addEventListener("keydown", onKey, true));
-  onCleanup(() => window.removeEventListener("keydown", onKey, true));
-}
-
 function NotesDialog() {
   const close = () => setNotesOpen(false);
-  useEscape(close);
   let el!: HTMLDivElement;
+  useEscape(() => el, close);
   useModal(() => el);
   return (
     <Portal>
@@ -107,8 +95,11 @@ function NotesDialog() {
  *  look, it discards edits) or save mine as a copy. Esc leaves the file as it is. */
 function ConflictDialog(props: { name: string; answer: (c: Choice) => void }) {
   const [sure, setSure] = createSignal(false);
-  useEscape(() => (sure() ? setSure(false) : props.answer("cancel")));
   let el!: HTMLDivElement;
+  useEscape(
+    () => el,
+    () => (sure() ? setSure(false) : props.answer("cancel")),
+  );
   useModal(() => el);
   return (
     <Portal>

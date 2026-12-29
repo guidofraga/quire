@@ -1,6 +1,6 @@
 // Quire ▸ Settings… (⌘,): app-wide preferences and the defaults for new documents.
 import { onCleanup, onMount, Show } from "solid-js";
-import { useModal } from "./a11y";
+import { covered, useModal } from "./a11y";
 import { directPdf } from "./api";
 import { Check, Field, Select } from "./controls";
 import { FontPicker, LANGS, Num, Text } from "./Inspector";
@@ -34,7 +34,7 @@ export function SettingsDialog() {
 function Dialog() {
   const close = () => setSettingsOpen(false);
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !covered(el)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       close();

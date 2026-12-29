@@ -10,7 +10,10 @@ async function keyboard(page: Page) {
   await pane(dialog, "Keyboard");
   return dialog;
 }
-const keys = (page: Page, command: string) => page.locator(`[data-command="${command}"] .key-button`);
+const row = (page: Page, command: string) => page.locator(`[data-command="${command}"]`);
+/** The shortcuts of a command, each a button. */
+const keys = (page: Page, command: string) => row(page, command).locator(".key-set .key-button");
+const add = (page: Page, command: string) => row(page, command).locator(".key-add");
 const note = (page: Page, command: string) => page.locator(`[data-command="${command}"] [role="alert"]`);
 
 test.beforeEach(async ({ page }) => {
@@ -22,13 +25,13 @@ test("a command without a shortcut gets one, by keyboard, and keeps it", async (
   const dialog = await keyboard(page);
   await dialog.getByRole("searchbox", { name: "Search, or press a shortcut" }).fill("solve");
   await expect(page.locator("[data-command]")).toHaveCount(1);
-  await expect(keys(page, "insert_solve")).toHaveAccessibleName(/: Add$/);
-  await keys(page, "insert_solve").focus();
+  await expect(add(page, "insert_solve")).toHaveAccessibleName(/: Add$/);
+  await add(page, "insert_solve").focus();
   await page.keyboard.press("Enter");
-  await expect(keys(page, "insert_solve")).toHaveText("Press the keys…");
+  await expect(add(page, "insert_solve")).toHaveText("Press the keys…");
   await page.keyboard.press("Meta+j");
   await expect(keys(page, "insert_solve")).toHaveText("⌘J");
-  await expect(keys(page, "insert_solve")).toBeFocused();
+  await expect(add(page, "insert_solve")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await page.reload();
@@ -37,36 +40,126 @@ test("a command without a shortcut gets one, by keyboard, and keeps it", async (
   await expect(page.locator(".region.solve")).toHaveCount(1);
 });
 
-test("keys in use are taken only when asked, and the menus show what is left", async ({ page }) => {
+test("a command has as many shortcuts as wanted, each changed or taken away on its own", async ({ page }) => {
   const dialog = await keyboard(page);
-  await keys(page, "insert_plot").click();
+  await add(page, "insert_plot").click();
+  await page.keyboard.press("Meta+j");
+  await add(page, "insert_plot").click();
+  await page.keyboard.press("F5");
+  await expect(keys(page, "insert_plot")).toHaveText(["⌥⌘P", "⌘J", "F5"]);
+  // a press on the keys changes those
+  await keys(page, "insert_plot").nth(1).click();
+  await expect(row(page, "insert_plot").locator(".key-choosing")).toBeFocused();
+  await page.keyboard.press("Alt+j");
+  await expect(keys(page, "insert_plot")).toHaveText(["⌥⌘P", "⌥J", "F5"]);
+  await dialog.getByRole("button", { name: /remove F5$/ }).click();
+  await expect(keys(page, "insert_plot")).toHaveText(["⌥⌘P", "⌥J"]);
+  await page.keyboard.press("Escape");
+  for (const [n, press] of ["Alt+j", "Alt+Meta+p"].entries()) {
+    await page.keyboard.press(press);
+    await expect(page.locator(".region.plot2d")).toHaveCount(n + 1);
+    await page.keyboard.press("Escape");
+  }
+  await page.keyboard.press("F5");
+  await expect(page.locator(".region.plot2d")).toHaveCount(2);
+  await keyboard(page);
+  await row(page, "insert_plot").locator(".key-reset").click();
+  await expect(keys(page, "insert_plot")).toHaveText(["⌥⌘P"]);
+});
+
+test("keys of two commands are in red on both, say which one they run, and are found together", async ({ page }) => {
+  const dialog = await keyboard(page);
+  const conflicts = dialog.getByRole("button", { name: /^Conflicts/ });
+  await expect(conflicts).toHaveCount(0);
+  await add(page, "insert_plot").click();
   // choosing runs nothing: ⌘D would duplicate
   await page.keyboard.press("Meta+d");
-  await expect(note(page, "insert_plot")).toContainText("⌘D is already Duplicate");
-  await expect(keys(page, "insert_plot")).toHaveText("⌥⌘P");
-  await note(page, "insert_plot").getByRole("button", { name: "Use it here" }).click();
-  await expect(keys(page, "insert_plot")).toHaveText("⌘D");
-  await expect(keys(page, "duplicate")).toHaveAccessibleName(/: Add$/);
+  await expect(keys(page, "insert_plot")).toHaveText(["⌥⌘P", "⌘D"]);
+  await expect(note(page, "insert_plot")).toContainText(/⌘D is also Duplicate\. It runs .*Plot/);
+  await expect(page.locator(".key-set.conflict")).toHaveCount(2);
+  await expect(keys(page, "duplicate")).toHaveAttribute("title", /⌘D is also .*Plot.* It runs .*Plot/);
+  await conflicts.click();
+  await expect(conflicts).toHaveText(/2/);
+  await expect(page.locator(".key-item")).toHaveCount(2);
+  // the keys in red list every command that has them
+  await keys(page, "duplicate").click();
+  await expect(dialog.getByRole("searchbox")).toHaveValue("⌘D");
+  await expect(page.locator(".key-set.conflict")).toHaveCount(2);
+  // one that loses them is still seen without, though the search is for them
+  await row(page, "duplicate").locator(".key-remove").click();
+  await expect(page.locator(".key-set.conflict")).toHaveCount(0);
+  await expect(add(page, "duplicate")).toBeFocused();
+  await row(page, "duplicate").locator(".key-reset").click();
+  await expect(page.locator(".key-set.conflict")).toHaveCount(2);
   await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
   await page.keyboard.press("Meta+k");
   await page.keyboard.type("Duplicate");
   await expect(page.getByRole("option", { name: /^Duplicate/ }).locator(".palette-hint")).toHaveText("");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Meta+d");
   await expect(page.locator(".region.plot2d")).toHaveCount(1);
-  // put back: the plot is asked for the keys, then has none
+  // taken away from the plot, they are Duplicate's again
   await keyboard(page);
-  await dialog.getByRole("button", { name: "Duplicate: back to the default" }).click();
-  await expect(note(page, "duplicate")).toContainText("⌘D is already");
-  await note(page, "duplicate").getByRole("button").click();
-  await expect(keys(page, "duplicate")).toHaveText("⌘D");
-  await expect(keys(page, "insert_plot")).toHaveAccessibleName(/: Add$/);
+  await dialog.getByRole("button", { name: /Plot.*: remove ⌘D$/ }).click();
+  await expect(page.locator(".key-set.conflict")).toHaveCount(0);
+  await expect(conflicts).toHaveCount(0);
+  // or from the other, in one press
+  await add(page, "insert_solve").click();
+  await page.keyboard.press("Meta+d");
+  await note(page, "insert_solve").getByRole("button", { name: "Use it only here" }).click();
+  await expect(keys(page, "duplicate")).toHaveCount(0);
+  await expect(page.locator(".key-set.conflict")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Restore All" }).click();
-  await expect(keys(page, "insert_plot")).toHaveText("⌥⌘P");
+  await expect(keys(page, "duplicate")).toHaveText("⌘D");
+  await expect(keys(page, "insert_solve")).toHaveCount(0);
 });
 
-test("fixed keys and plain letters are refused, Esc cancels, Backspace leaves none", async ({ page }) => {
+test("the list shows the commands with a shortcut, without one, or changed", async ({ page }) => {
+  const dialog = await keyboard(page);
+  const show = (name: string) => dialog.getByRole("button", { name, exact: true });
+  await expect(show("All")).toHaveAttribute("aria-pressed", "true");
+  await show("Changed").click();
+  await expect(dialog.getByText("No command found")).toBeVisible();
+  await show("Unassigned").click();
+  await expect(keys(page, "duplicate")).toHaveCount(0);
+  await expect(page.locator(".key-set")).toHaveCount(0);
+  await add(page, "insert_solve").click();
+  await page.keyboard.press("Meta+j");
+  // what was just given one is still there to be seen
+  await expect(keys(page, "insert_solve")).toHaveText("⌘J");
+  await show("Assigned").click();
+  await expect(row(page, "duplicate")).toBeVisible();
+  await expect(row(page, "distribute_y")).toHaveCount(0);
+  await show("Changed").click();
+  await expect(page.locator(".key-item")).toHaveCount(1);
+  await dialog.getByRole("searchbox").fill("duplicate");
+  await expect(page.locator(".key-item")).toHaveCount(0);
+});
+
+test("⌘K goes to the keys of a command", async ({ page }) => {
+  const open = async () => {
+    await page.keyboard.press("Meta+k");
+    await page.keyboard.type("Duplicate");
+  };
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await open();
+  await page.keyboard.press("Alt+Enter");
+  await expect(add(page, "duplicate")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Meta+j");
+  await expect(keys(page, "duplicate")).toHaveText(["⌘D", "⌘J"]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await open();
+  await page.locator(".palette-item.active .palette-keys").click();
+  await expect(add(page, "duplicate")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await open();
+  await page.getByRole("option", { name: /^Duplicate/ }).click({ button: "right" });
+  await expect(add(page, "duplicate")).toBeFocused();
+});
+
+test("fixed keys and plain letters are refused, Esc cancels, Backspace takes away", async ({ page }) => {
   const dialog = await keyboard(page);
   const plot = keys(page, "insert_plot");
   await plot.click();
@@ -75,13 +168,16 @@ test("fixed keys and plain letters are refused, Esc cancels, Backspace leaves no
   await plot.click();
   await page.keyboard.press("j");
   await expect(note(page, "insert_plot")).toContainText("Use ⌘ or ⌥ with a letter or a number");
+  await add(page, "insert_plot").click();
+  await page.keyboard.press("Backspace");
+  await expect(plot).toHaveText("⌥⌘P");
   await plot.click();
   await page.keyboard.press("Escape");
   await expect(plot).toHaveText("⌥⌘P");
   await expect(dialog).toBeVisible();
   await plot.click();
   await page.keyboard.press("Backspace");
-  await expect(plot).toHaveAccessibleName(/: Add$/);
+  await expect(plot).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.keyboard.press("Alt+Meta+p");
   await expect(page.locator(".region.plot2d")).toHaveCount(0);
@@ -108,7 +204,7 @@ test("a shortcut of one's own works while math is typed, and Help says the keys 
 test("the search finds commands by their words and by their keys, and stays in view", async ({ page }) => {
   const dialog = await keyboard(page);
   const search = dialog.getByRole("searchbox");
-  await keys(page, "distribute_y").scrollIntoViewIfNeeded();
+  await add(page, "distribute_y").scrollIntoViewIfNeeded();
   await expect(search).toBeInViewport();
   // and no row shows over it
   const over = await page.locator(".pane-body").evaluate((el) => {
@@ -119,7 +215,7 @@ test("the search finds commands by their words and by their keys, and stays in v
   for (const typed of ["⌘D", "cmd d dupl"]) {
     await search.fill(typed);
     await expect(keys(page, "duplicate")).toBeVisible();
-    await expect(keys(page, "insert_solve")).toHaveCount(0);
+    await expect(row(page, "insert_solve")).toHaveCount(0);
   }
   await search.fill("");
   // a row cut by the bottom of the list: what is said under it is seen
@@ -134,17 +230,6 @@ test("the search finds commands by their words and by their keys, and stays in v
   await expect(dialog.getByText("No command found")).toBeVisible();
 });
 
-test("back to the default of none, after another command was left with none", async ({ page }) => {
-  await keyboard(page);
-  await keys(page, "insert_solve").click();
-  await page.keyboard.press("Meta+d");
-  await note(page, "insert_solve").getByRole("button").click();
-  await expect(keys(page, "insert_solve")).toHaveText("⌘D");
-  await page.locator('[data-command="insert_solve"] .key-reset').click();
-  await expect(keys(page, "insert_solve")).toHaveAccessibleName(/: Add$/);
-  await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
-});
-
 test("⌥ with a letter, chosen from the row, works on the page and while math and text are typed", async ({ page }) => {
   await keyboard(page);
   // anywhere on the row
@@ -153,7 +238,7 @@ test("⌥ with a letter, chosen from the row, works on the page and while math a
   await expect(note(page, "toggle_inspector")).toContainText("⇧ with a letter writes a capital");
   await page.locator('[data-command="toggle_inspector"] .key-name').click();
   await page.keyboard.press("Alt+s");
-  await expect(keys(page, "toggle_inspector")).toHaveText("⌥S");
+  await expect(keys(page, "toggle_inspector")).toHaveText(["⌥⌘I", "⌥S"]);
   await page.keyboard.press("Escape");
   const button = page.getByRole("button", { name: "Inspector", exact: true });
   let on = (await button.getAttribute("aria-pressed")) === "true";
@@ -228,7 +313,7 @@ test("the keys held in the search narrow the list one by one, and it is back whe
   await page.keyboard.down("Meta");
   await expect(live).toHaveText(["⌘"]);
   await expect(keys(page, "save")).toBeVisible();
-  await expect(keys(page, "insert_solve")).toHaveCount(0);
+  await expect(row(page, "insert_solve")).toHaveCount(0);
   await page.keyboard.down("Alt");
   await expect(live).toHaveText(["⌥", "⌘"]);
   await expect(keys(page, "save")).toHaveCount(0);
@@ -254,4 +339,42 @@ test("the keys held in the search narrow the list one by one, and it is back whe
   await page.keyboard.down("Shift");
   await expect(live).toHaveCount(0);
   await page.keyboard.up("Shift");
+});
+
+test("many shortcuts of one command leave the + in its place", async ({ page }) => {
+  await keyboard(page);
+  for (const press of ["Meta+j", "Alt+Shift+Meta+j", "Alt+Shift+Meta+9", "F5", "Shift+F7"]) {
+    await add(page, "insert_plot").click();
+    await page.keyboard.press(press);
+  }
+  await expect(keys(page, "insert_plot")).toHaveCount(6);
+  const right = (command: string) => add(page, command).evaluate((el) => el.getBoundingClientRect().right);
+  expect(await right("insert_plot")).toBeCloseTo(await right("insert_solve"), 0);
+  expect(await page.locator(".pane-body").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test("Esc closes the dialog on top, not the one behind it", async ({ page }) => {
+  await page.reload();
+  const welcome = page.getByRole("button", { name: /Blank document/ });
+  await expect(welcome).toBeVisible();
+  const dialog = await keyboard(page);
+  await page.keyboard.press("Meta+k");
+  await expect(page.locator(".palette")).toBeVisible();
+  for (const [n, gone] of [page.locator(".palette"), dialog, welcome].entries()) {
+    await page.keyboard.press("Escape");
+    await expect(gone).toHaveCount(0);
+    if (n < 2) await expect(page.locator(".welcome")).toHaveCount(1);
+    if (n < 1) await expect(page.locator(".settings")).not.toHaveCount(0);
+  }
+});
+
+test("the + and the × are in the middle of what the mouse lights up", async ({ page }) => {
+  await keyboard(page);
+  for (const button of [add(page, "insert_plot"), row(page, "insert_plot").locator(".key-remove")]) {
+    const off = await button.evaluate((el) => {
+      const [out, sign] = [el, el.querySelector("svg")!].map((n) => n.getBoundingClientRect());
+      return [out.left + out.right - sign.left - sign.right, out.top + out.bottom - sign.top - sign.bottom];
+    });
+    for (const d of off) expect(Math.abs(d)).toBeLessThan(1);
+  }
 });

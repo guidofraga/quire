@@ -1,6 +1,6 @@
 // Help ▸ Quire Help: a one-page quick reference.
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { useModal } from "./a11y";
+import { covered, useModal } from "./a11y";
 import { api, isMac, isTauri } from "./api";
 import { fold } from "./fold";
 import { keyLabel } from "./hotkeys";
@@ -199,7 +199,7 @@ export function HelpDialog() {
 function Dialog() {
   const close = () => setHelpOpen(false);
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !covered(el)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       close();
