@@ -190,6 +190,8 @@ test("keys on a focused note stay in the tree and leave the page alone", async (
   await page.keyboard.press("Escape");
   const region = page.locator(".region.math");
   await expect(region).toHaveCount(1);
+  // the result and the selection Esc leaves come first: the region moves by a few pixels with them
+  await idle(page);
   if (!(await region.evaluate((el) => el.classList.contains("selected")))) await region.click();
   await expect(region).toHaveClass(/selected/);
   // where the region sits on screen, to the pixel or the next one (results arriving shift it by fractions)
