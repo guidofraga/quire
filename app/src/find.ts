@@ -11,8 +11,10 @@ export const [findOpen, setFindOpen] = createSignal(false);
 export const [replaceOpen, setReplaceOpen] = createSignal(false);
 export const [query, setQuery] = createSignal("");
 export const [replacement, setReplacement] = createSignal("");
-// names in math are case-sensitive (M is not m)
-export const [matchCase, setMatchCase] = createSignal(true);
+/** Looking ignores capitals; replacing minds them, as `m` and `M` are two variables. Aa has the last word. */
+const [caseChosen, setMatchCase] = createSignal<boolean | null>(null);
+export const matchCase = () => caseChosen() ?? replaceOpen();
+export { setMatchCase };
 export const [wholeWord, setWholeWord] = createSignal(false);
 
 const WORD = "[\\p{L}\\p{N}_′″‴]";
