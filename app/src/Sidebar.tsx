@@ -1,5 +1,6 @@
 // The notebook sidebar: switch notebooks, search every note, and arrange sections and
 // notes by dragging, as in OneNote, Notion and Obsidian.
+import { ownKeys } from "./fieldKeys";
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
 import { announce } from "./a11y";
@@ -563,12 +564,6 @@ function Glyph(props: { node: NbNode }) {
       </Switch>
     </span>
   );
-}
-
-/** Keys typed in one of the sidebar's fields are the field's; ⌘S, ⌥⌘I and the app's other shortcuts still
- *  reach the window (a new note's name is selected as it is made, so they are often pressed there). */
-function ownKeys(e: KeyboardEvent) {
-  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
 }
 
 /** A click on a row: ⌘/Ctrl adds or removes it, Shift picks the range from the last one,

@@ -1,4 +1,5 @@
 // Inspector: properties of the selected region, the document and its pages.
+import { ownKeys } from "./fieldKeys";
 import { evaluationOrder } from "./evalKey";
 import { NOTE_SIDES, type NoteSide, noteSide, setNotePosition } from "./notePosition";
 import {
@@ -102,7 +103,7 @@ export function Text(props: {
           (e.currentTarget as HTMLInputElement).blur();
           if (props.inCell) focusTable();
         }
-        e.stopPropagation();
+        ownKeys(e);
       }}
       onChange={(e) => props.onCommit(e.currentTarget.value.trim())}
     />
@@ -140,7 +141,7 @@ export function Num(props: {
           (e.currentTarget as HTMLInputElement).blur();
           if (props.inCell) focusTable();
         }
-        e.stopPropagation();
+        ownKeys(e);
       }}
       onChange={(e) => {
         const v = e.currentTarget.value.trim();
@@ -305,7 +306,7 @@ function ChoiceFields(props: {
             spellcheck={false}
             value={props.c.options!.join("\n")}
             onFocus={() => (props.inCell ? writeDraft() : commitEditing())}
-            onKeyDown={(e) => e.stopPropagation()}
+            onKeyDown={ownKeys}
             onChange={(e) => {
               const lines = e.currentTarget.value
                 .split("\n")

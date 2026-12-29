@@ -16,6 +16,14 @@ export function focusedTextField(): HTMLInputElement | HTMLTextAreaElement | nul
   return textControl(el) && !el.classList.contains("key-sink") ? el : null;
 }
 
+/**
+ * Keys typed in a field are the field's; ⌘S, ⌥⌘I and the app's other shortcuts still reach the
+ * window, which would leave them to the browser otherwise.
+ */
+export function ownKeys(e: KeyboardEvent) {
+  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
+}
+
 /** Select All inside the focused field, when there is one; true when it did. */
 export function selectInField(): boolean {
   const field = focusedTextField();

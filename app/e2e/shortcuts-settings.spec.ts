@@ -98,6 +98,8 @@ test("keys of two commands are in red on both, say which one they run, and are f
   await page.keyboard.press("Escape");
   await page.keyboard.press("Meta+d");
   await expect(page.locator(".region.plot2d")).toHaveCount(1);
+  // its first field takes the keyboard, and the app still hears its shortcuts there
+  await expect(page.getByRole("textbox", { name: "Plot" })).toBeFocused();
   // taken away from the plot, they are Duplicate's again
   await keyboard(page);
   await dialog.getByRole("button", { name: /Plot.*: remove ⌘D$/ }).click();
