@@ -40,6 +40,7 @@ function write(rel: string, regions: object[] = REGIONS) {
 }
 
 const nav = (page: Page) => page.locator(".sidebar");
+const icon = (page: Page, name: string) => page.getByRole("toolbar", { name: "Panels" }).getByRole("button", { name });
 const row = (page: Page, id: string) => nav(page).locator(`[data-var="${id}"]`);
 const value = (page: Page, id: string) => row(page, id).locator(".var-value");
 const field = (page: Page) => nav(page).locator(".var-input");
@@ -48,7 +49,7 @@ const line = (page: Page, id: string) => page.locator(`[data-region="${id}"]`);
 async function openList(page: Page, path = write("beam.quire")) {
   await page.goto(`/?open=${encodeURIComponent(path)}`);
   await page.getByRole("button", { name: "Sidebar", exact: true }).click();
-  await page.getByRole("tab", { name: /^Variables/ }).click();
+  await icon(page, "Variables").click();
   await expect(row(page, "l")).toBeVisible();
 }
 
@@ -186,44 +187,27 @@ for (const colorScheme of ["light", "dark"] as const)
     await audit(page, "a value refused", ".sidebar");
   });
 
-test("in a notebook the open note's lists are under the notes, closed until asked for", async ({ page }) => {
+test("in a notebook the lists are of the open note, a click from the notes", async ({ page }) => {
   write("A.quire");
   write("B.quire", [math("l", 0, "L := 1 m"), math("z", 40, "z := 2")]);
   await page.goto(`/?notebook=${encodeURIComponent(dir)}`);
-  const head = nav(page).getByRole("button", { name: "In this note" });
-  await expect(head).toHaveAttribute("aria-expanded", "false");
-  await expect(nav(page).getByRole("tab")).toHaveCount(0);
-  await head.click();
-  await nav(page)
-    .getByRole("tab", { name: /^Variables/ })
-    .click();
+  await expect(page.getByRole("treeitem", { name: "A" })).toBeVisible();
+  await icon(page, "Variables").click();
+  await expect(page.getByRole("treeitem", { name: "A" })).toBeHidden();
   await expect(row(page, "l")).toContainText("span");
-  const divider = nav(page).getByRole("separator", { name: "Resize the lists of this note" });
-  const part = nav(page).locator(".note-lists");
-  const before = (await part.boundingBox())!.height;
-  const at = (await divider.boundingBox())!;
-  await page.mouse.move(at.x + 60, at.y + at.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(at.x + 60, at.y + at.height / 2 - 80, { steps: 4 });
-  await page.mouse.up();
-  expect((await part.boundingBox())!.height).toBeCloseTo(before + 80, -1);
-  await divider.press("ArrowDown");
-  expect((await part.boundingBox())!.height).toBeCloseTo(before + 64, -1);
-  // the notes stay in sight however far it is dragged
-  for (let i = 0; i < 60; i++) await divider.press("ArrowUp");
-  await expect(page.getByRole("treeitem", { name: "A" })).toBeInViewport();
   // a field left open belongs to the note it was opened in, though the other has a line of the same id
   await value(page, "l").click();
   await page.keyboard.type("7");
+  await icon(page, "Notebook").click();
   await page.getByRole("treeitem", { name: "B" }).click();
+  await icon(page, "Variables").click();
   await expect(row(page, "z")).toBeVisible();
   await expect(value(page, "l")).toContainText("1");
   await expect(nav(page).locator(".var-row")).toHaveCount(2);
   await expect(field(page)).toHaveCount(0);
   await expect.poll(() => documentJson(join(dir, "A.quire"))).toContain("L := 7 m");
   expect(documentJson(join(dir, "B.quire"))).toContain("L := 1 m");
+  // the panel is remembered
   await page.reload();
   await expect(row(page, "z")).toBeVisible();
-  await head.click();
-  await expect(nav(page).locator(".var-row")).toHaveCount(0);
 });

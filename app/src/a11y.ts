@@ -268,11 +268,12 @@ export function toolbarKeys(e: KeyboardEvent, escape: () => void) {
 }
 
 // ---------------------------------------------------------------------------
-// F6: between the toolbar, the sidebar, the format bar, the page and the inspector
+// F6: between the toolbar, the strip of icons, the sidebar, the format bar, the page and the inspector
 // ---------------------------------------------------------------------------
 
 const PANES = [
   ".toolbar",
+  ".rail:not(.collapsed)",
   ".sidebar:not(.collapsed)",
   ".formatbar",
   ".viewport",
@@ -290,7 +291,9 @@ export function cyclePanes(by: 1 | -1, focusPage: () => void) {
   for (let k = 1; k <= panes.length; k++) {
     const pane = panes[(at + by * k + panes.length * k) % panes.length];
     if (pane.matches(".viewport")) return focusPage();
-    const first = focusables(pane).find((el) => !el.closest(".fb-pop"));
+    const all = focusables(pane).filter((el) => !el.closest(".fb-pop"));
+    // where the arrows move, the one Tab would stop at
+    const first = all.find((el) => el.tabIndex >= 0) ?? all[0];
     if (first) return first.focus();
   }
 }

@@ -62,6 +62,8 @@ import { insertPlot3d } from "./Plot3D";
 import { findStep, openFind } from "./find";
 import { applyText, FormatBar, selectedText } from "./FormatBar";
 import { focusVariables } from "./VariableList";
+import { focusList } from "./Outline";
+import { Rail } from "./Rail";
 import { Inspector } from "./Inspector";
 import { takeChangeMessage } from "./changes";
 import { DocumentDialog, openDocumentSettings, openPageSetup, PageSetupDialog } from "./DocumentDialog";
@@ -97,13 +99,12 @@ import {
   newSection,
   recentNotebooks,
   sidebarShown,
-  setList,
-  setNoteListsOpen,
-  setSidebarOpen,
+  showPanel,
   toggleSidebar,
 } from "./notebook";
 import {
   focusNotebookSearch,
+  focusNotes,
   guardUnsaved,
   newNotebookDialog,
   NoteTitle,
@@ -1113,10 +1114,16 @@ function runCommand(id: string) {
       return openNotebookDialog();
     case "toggle_sidebar":
       return toggleSidebar();
+    case "show_notebook":
+      showPanel("notebook");
+      return focusNotes();
+    case "show_headings":
+    case "show_figures":
+    case "show_checks":
+      showPanel(id === "show_headings" ? "headings" : id === "show_figures" ? "figures" : "checks");
+      return focusList();
     case "show_variables":
-      setSidebarOpen(true);
-      if (nb.book) setNoteListsOpen(true);
-      setList("variables");
+      showPanel("variables");
       return focusVariables();
     case "search_notebook":
       return nb.book ? focusNotebookSearch() : openNotebookDialog();
@@ -1701,8 +1708,9 @@ export function App() {
           </div>
         </header>
         <div class="workspace">
-          {/* with a notebook the sidebar stays mounted, so hiding and showing it can slide */}
-          <Show when={!phone() && (nb.book || sidebarShown())}>
+          {/* they stay mounted, so hiding and showing them can slide */}
+          <Show when={!phone()}>
+            <Rail run={runCommand} />
             <Sidebar collapsed={!sidebarShown()} />
           </Show>
           <div class="beside-sidebar">

@@ -139,7 +139,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `compare.ts`, `Differences.tsx` | What differs between two states of a document: lines added, removed or changed, and results that moved; drawn as a list. |
 | `review.ts`, `ReviewDialog.tsx` | File ▸ Review and Sign-Off…: signatures and revisions (`meta.review`), whether the document changed since each, and the version kept of each revision. The block they print as is `RevisionsBody` in `Region.tsx`. |
 | `comments.ts`, `CommentPanel.tsx` | Comments on regions (`meta.review.comments`): the conversations, the mark beside a region, the panel to answer in, and the toolbar's count. |
-| `notebook.ts` | Notebook state and logic (open, autosave, rename, move, search), the sidebar's selection, where a drop lands (`dropPlace`), undo for moves, path helpers. |
+| `notebook.ts` | Notebook state and logic (open, autosave, rename, move, search), which panel the sidebar shows (`panel`, `showPanel`), its selection, where a drop lands (`dropPlace`), undo for moves, path helpers. |
 
 **The page**
 
@@ -196,8 +196,10 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `Inspector.tsx` | The selected region's properties; with nothing selected, the document's summary. |
 | `BlankHint.tsx` | How to start, beside the insertion point of an empty document. |
 | `pageFit.ts` | Page view: the zoom when a panel opens or the window narrows, so a page seen whole stays whole. |
-| `Sidebar.tsx` | The notebook sidebar: switcher, tree, search, the note title in the toolbar. Dragging is done with pointer events (not HTML drag and drop, which the desktop webview hands to the system on some platforms): a drop line between rows, a filled section to drop into, sections that open when held over, scrolling near the edges. |
-| `Outline.tsx`, `outline.css` | The lists of the open document (#160): its outline (headings, figures and tables, checks) from `layout()` and `checks()`, the part in view from the canvas position, a flat `tree` with roving focus; and its variables. All of the sidebar outside a notebook, and its lower part in one (`NoteLists` in `Sidebar.tsx`). |
+| `Rail.tsx`, `railChoice.ts` | The strip of icons at the left: what each opens, its order (dragged, or ⌥↑↓), the ones put away. `railChoice.ts` has the panels and the rules, without the drawing, so they are tested. A new panel goes in `PANELS` (`notebook.ts`) and in `PANEL_INFO`. |
+| `Panel.tsx` | What every panel of the sidebar has: its head, the search field, and what an empty one says. |
+| `Sidebar.tsx` | The sidebar, and the notebook's panel in it: switcher, tree, search, the note title in the toolbar. Dragging is done with pointer events (not HTML drag and drop, which the desktop webview hands to the system on some platforms): a drop line between rows, a filled section to drop into, sections that open when held over, scrolling near the edges. |
+| `Outline.tsx`, `outline.css` | The lists of the open document (#160): its outline (headings, figures and tables, checks) from `layout()` and `checks()`, the part in view from the canvas position, a flat `tree` with roving focus; and its variables. `ListPanel` is the panel of one of them. |
 | `VariableList.tsx`, `variables.ts` | The list of variables (#334): how it is drawn and used, and the rules for which there are, what the field of one holds and how what is typed goes back to its line or cell. What a line that shows no result is worth comes from the engine (`worth`). |
 | `SidebarDialogs.tsx` | The sidebar's confirmation before items go to the Trash, and the Move to… picker of sections. |
 | `Palette.tsx`, `commands.ts` | ⌘K: commands (by area, with icons), variables, symbols and notes. `commands.ts` orders them: recent commands first (kept in `localStorage`), then the areas in the menus' order, a notebook's commands first in a notebook and last outside one, fuzzy matching. |

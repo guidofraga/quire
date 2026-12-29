@@ -94,7 +94,7 @@ test("search finds a note by its content, ignoring accents, and opens it", async
   await page.mouse.click(900, 300);
   await page.keyboard.type("The bending moment of a beam ");
   await page.keyboard.press("Escape");
-  await page.locator(".nb-new").click();
+  await page.locator(".nb-new-note").click();
   await name(page, "Other");
   await expect(page.locator(".region")).toHaveCount(0);
 
@@ -123,7 +123,7 @@ test("clicking the title renames the note and its file", async ({ page }) => {
 test("the tree works from the keyboard", async ({ page }) => {
   await openBook(page);
   await name(page, "A");
-  await page.locator(".nb-new").click();
+  await page.locator(".nb-new-note").click();
   await name(page, "B");
   await row(page, "B").focus();
   await page.keyboard.press("ArrowUp");
@@ -160,7 +160,7 @@ test("a second name being typed while the first is written keeps its field, and 
 test("F2 right after Enter keeps the rename field, however long the note takes to open", async ({ page }) => {
   await openBook(page);
   await name(page, "A");
-  await page.locator(".nb-new").click();
+  await page.locator(".nb-new-note").click();
   await name(page, "B");
   // opening a note answers late, as on a busy machine
   await page.route("**/api/open_document", async (route) => {
@@ -192,7 +192,7 @@ test("keys on a focused note stay in the tree and leave the page alone", async (
   await expect(region).toHaveCount(1);
   if (!(await region.evaluate((el) => el.classList.contains("selected")))) await region.click();
   await expect(region).toHaveClass(/selected/);
-  // where the region sits on screen, to the pixel (results arriving shift it by fractions)
+  // where the region sits on screen, to the pixel or the next one (results arriving shift it by fractions)
   const at = async () => {
     const box = (await region.boundingBox())!;
     return [Math.round(box.x), Math.round(box.y)];
@@ -212,7 +212,8 @@ test("keys on a focused note stay in the tree and leave the page alone", async (
     await expect(row(page, "A")).toBeFocused();
     await expect(region).toHaveCount(1);
     await expect(region).toHaveClass(/selected/);
-    expect(await at(), key).toEqual(before);
+    const now = await at();
+    for (const i of [0, 1]) expect(Math.abs(now[i] - before[i]), key).toBeLessThanOrEqual(1);
   }
 
   // Tab leaves the tree instead of stepping through the page's regions

@@ -12,6 +12,7 @@ import { engineText } from "./i18n/engine";
 import { mathml, nameHtml, prettyValue, valueHtml } from "./math";
 import type { Refused } from "./setting";
 import { spokenExpr, spokenName } from "./speech";
+import { PanelSearch } from "./Panel";
 import { commitEditing, documentShown, holdField, loadCount, revealRegion, state } from "./store";
 import { changeValue, fieldOf, matches, noteText, type Variable, variables, withoutOldUnit } from "./variables";
 
@@ -27,7 +28,9 @@ const [typing, setTyping] = createSignal<string | null>(null);
 
 /** Put the keyboard in the list: its search, or its first row. */
 export function focusVariables() {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>('.vars-search input, .vars [tabindex="0"]')?.focus());
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLElement>('.vars .nb-search input, .vars [tabindex="0"]')?.focus(),
+  );
 }
 
 export function VariableList() {
@@ -75,7 +78,7 @@ export function VariableList() {
     // an arrow on a choice goes to the next row; Enter and Space open its list
     if (e.key === "ArrowDown") go(all[Math.min(all.length - 1, at + 1)]);
     else if (e.key === "ArrowUp")
-      go(at ? all[at - 1] : (root.querySelector<HTMLElement>(".vars-search input") ?? all[0]));
+      go(at ? all[at - 1] : (root.querySelector<HTMLElement>(".vars .nb-search input") ?? all[0]));
     else if (e.key === "Home") go(all[0]);
     else if (e.key === "End") go(all.at(-1));
     else if (e.key === "ArrowLeft") go(row.querySelector<HTMLElement>(".var-name"));
@@ -125,29 +128,12 @@ export function VariableList() {
       }}
     >
       <Show when={searching()}>
-        <div class="vars-search">
-          <input
-            type="search"
-            value={query()}
-            placeholder={t("variables.search")}
-            aria-label={t("variables.search")}
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck={false}
-            onInput={(e) => setQuery(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.metaKey || e.ctrlKey) return;
-              e.stopPropagation();
-              if (e.key === "Escape") {
-                if (query()) setQuery("");
-                else e.currentTarget.blur();
-              } else if (e.key === "ArrowDown" || e.key === "Enter") {
-                e.preventDefault();
-                stops()[0]?.focus();
-              }
-            }}
-          />
-        </div>
+        <PanelSearch
+          label={t("variables.search")}
+          value={query()}
+          onInput={setQuery}
+          onNext={() => stops()[0]?.focus()}
+        />
       </Show>
       <Show when={shown().length} fallback={<p class="ol-hint">{t("variables.noHits", { query: query().trim() })}</p>}>
         {group(given, t("variables.given"))}

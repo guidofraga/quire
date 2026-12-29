@@ -70,7 +70,10 @@ export const COMMANDS: Command[] = [
   ...area("View", [
     ["page_view", "command.page_view", "page"],
     ["toggle_page_guides", "command.toggle_page_guides", "guides"],
-    ["show_variables", "command.show_variables", "variables"],
+    ["show_headings", "command.show_headings", "tree"],
+    ["show_figures", "command.show_figures", "picture"],
+    ["show_checks", "command.show_checks", "checklist"],
+    ["show_variables", "command.show_variables", "xValue"],
     ["toggle_inspector", "native.toggle_inspector", "inspector"],
     ["focus_mode", "native.focus_mode", "expand"],
     ["region_properties", "command.region_properties", "inspector"],
@@ -86,6 +89,7 @@ export const COMMANDS: Command[] = [
     ["new_notebook", "native.new_notebook", "notebook"],
     ["open_notebook", "native.open_notebook", "notebook"],
     ["search_notebook", "native.search_notebook", "find"],
+    ["show_notebook", "command.show_notebook", "book"],
     ["toggle_sidebar", "command.toggle_sidebar", "sidebar"],
   ]),
   ...area("Help", [
@@ -105,6 +109,7 @@ export const WEB_HIDDEN = new Set([
   "new_notebook",
   "open_notebook",
   "search_notebook",
+  "show_notebook",
   "save_template",
   "version_history",
 ]);

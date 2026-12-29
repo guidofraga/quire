@@ -32,12 +32,14 @@ test("evaluates in the browser, with nothing that needs files on disk offered", 
 
 test("the sidebar has the document's lists, and no notebooks", async ({ page }) => {
   await page.getByRole("button", { name: /Blank document/ }).click();
-  await expect(page.locator(".sidebar")).toHaveCount(0);
+  await expect(page.locator(".sidebar")).toBeHidden();
   await page.mouse.click(700, 250);
   await typeLines(page, "q:=12 kN/m", "L:=6 m", "M:=q*L^2/8=");
   await page.getByRole("button", { name: "Sidebar", exact: true }).click();
   const sidebar = page.getByRole("navigation", { name: "Document outline" });
-  await sidebar.getByRole("tab", { name: /^Variables/ }).click();
+  const strip = page.getByRole("toolbar", { name: "Panels" });
+  await strip.getByRole("button", { name: "Variables" }).click();
+  await expect(strip.getByRole("button", { name: "Notebook" })).toHaveCount(0);
   await expect(sidebar.getByRole("button", { name: /Notebook/ })).toHaveCount(0);
   await sidebar.getByRole("button", { name: "L: 6 metres" }).click();
   await page.keyboard.type("4");

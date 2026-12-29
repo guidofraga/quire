@@ -1,18 +1,20 @@
-// The lists of the open document in the left sidebar (#160): all of it outside a notebook, and its
-// part under the notes in one. In reading order: its variables (VariableList.tsx), and its outline.
+// The lists of the open document in the left sidebar (#160), one at a time, as the strip of icons
+// asks (Rail.tsx). In reading order: its variables (VariableList.tsx), and its outline.
 // Headings (numbered as the document numbers them), captioned figures and tables, and checks;
 // a click or Enter reveals and selects the region, and the entry for the part in view is marked.
 import "./outline.css";
-import { createMemo, createRoot, createSignal, For, Index, Show } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, Index, on, Show } from "solid-js";
 import { checks, failing, regionOf, tableName } from "./checks";
 import { mathml } from "./math";
 import { spokenExpr } from "./speech";
+import { fold } from "./fold";
 import { captionPrefix, headingOf, textOf } from "./Region";
-import { layout, revealRegion, state } from "./store";
-import { isWeb } from "./api";
+import { PanelEmpty, PanelHead, PanelSearch } from "./Panel";
+import { PANEL_INFO } from "./railChoice";
+import { documentShown, layout, revealRegion, state } from "./store";
 import { type Key, t } from "./i18n";
-import { Icon, type IconName } from "./icons";
-import { type List, list, LISTS, setList } from "./notebook";
+import { Icon } from "./icons";
+import { type List, list } from "./notebook";
 import { VariableList } from "./VariableList";
 import { variables } from "./variables";
 
@@ -158,35 +160,24 @@ const current = createRoot(() =>
   }),
 );
 
-const TABS: [List, Key, IconName][] = [
-  ["headings", "outline.headings", "heading"],
-  ["figures", "outline.figures", "image"],
-  ["checks", "outline.checks", "check"],
-  ["variables", "outline.variables", "variables"],
-];
+const HINTS: Record<List, Key> = {
+  headings: "outline.noHeadings",
+  figures: "outline.noFigures",
+  checks: "outline.noChecks",
+  variables: "outline.noVariables",
+};
 
 const countOf = (l: List) => (l === "variables" ? variables() : entriesOf(l)).length;
 
-function EmptyHint(props: { tab: List }) {
-  return (
-    <p class="ol-hint">
-      {props.tab === "headings"
-        ? t("outline.noHeadings")
-        : props.tab === "figures"
-          ? t("outline.noFigures")
-          : props.tab === "checks"
-            ? t("outline.noChecks")
-            : t("outline.noVariables")}
-    </p>
-  );
-}
+/** With fewer entries than this a search would only be in the way. */
+const SEARCH_FROM = 9;
 
-function Tree(props: { tab: List }) {
+function Tree(props: { tab: List; entries: Entry[] }) {
   let root: HTMLUListElement | undefined;
   const [focused, setFocused] = createSignal<string | null>(null);
   // one stop in the tab order: the row last used, else the one in view, else the first
   const stop = () => {
-    const ids = entriesOf(props.tab).map((e) => e.id);
+    const ids = props.entries.map((e) => e.id);
     const f = focused();
     const c = current();
     return f && ids.includes(f) ? f : c && ids.includes(c) ? c : ids[0];
@@ -210,14 +201,8 @@ function Tree(props: { tab: List }) {
     }
   };
   return (
-    <ul
-      ref={root}
-      class="ol-tree"
-      role="tree"
-      aria-label={t(TABS.find(([id]) => id === props.tab)![1])}
-      onKeyDown={onKeys}
-    >
-      <Index each={entriesOf(props.tab)}>
+    <ul ref={root} class="ol-tree" role="tree" aria-label={t(PANEL_INFO[props.tab].label)} onKeyDown={onKeys}>
+      <Index each={props.entries}>
         {(e) => (
           <li
             class="ol-row"
@@ -233,7 +218,7 @@ function Tree(props: { tab: List }) {
           >
             <Show when={e().pass !== undefined}>
               <span class="ol-verdict" classList={{ pass: e().pass, fail: !e().pass }}>
-                <span aria-hidden="true">{e().pass ? "✓" : "✗"}</span>
+                <Icon name={e().pass ? "check" : "close"} size={14} />
                 <span class="sr-only">{e().pass ? t("outline.passes") : t("outline.fails")}</span>
               </span>
             </Show>
@@ -257,82 +242,69 @@ function Tree(props: { tab: List }) {
 }
 
 /** The lists of the open document, one at a time: the whole sidebar, or its part under a notebook's notes. */
-export function DocumentLists() {
-  const empty = () => LISTS.every((l) => !countOf(l));
-  const onTabKeys = (e: KeyboardEvent) => {
-    const to = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!to) return;
-    e.preventDefault();
-    const next = LISTS[(LISTS.indexOf(list()) + to + LISTS.length) % LISTS.length];
-    setList(next);
-    queueMicrotask(() => document.getElementById(`ol-tab-${next}`)?.focus());
-  };
+/** One of the document's lists, filling the sidebar: its name, how many it has, and a search in a long one. */
+export function ListPanel(props: { list: List }) {
+  const [query, setQuery] = createSignal("");
+  const [onlyFailing, setOnlyFailing] = createSignal(false);
+  // what was looked for in one list, or in one document, is not for the next
+  createEffect(on([() => props.list, documentShown], () => (setQuery(""), setOnlyFailing(false)), { defer: true }));
+  const all = () => entriesOf(props.list);
+  const fails = () => (props.list === "checks" ? failing().length : 0);
+  const narrowed = () => onlyFailing() && fails() > 0;
+  const entries = createMemo(() => {
+    const words = fold(query().trim());
+    return all().filter(
+      (e) => (!narrowed() || !e.pass) && (!words || fold(`${e.number} ${e.label} ${e.spoken ?? ""}`).includes(words)),
+    );
+  });
+  const searching = () => props.list !== "variables" && (all().length >= SEARCH_FROM || query() !== "");
+  let root!: HTMLDivElement;
   return (
-    <div class="ol">
-      <Show when={!empty()} fallback={<p class="ol-hint">{t("outline.nothing")}</p>}>
-        <div class="ol-tabs" role="tablist" aria-label={t("outline.outline")} onKeyDown={onTabKeys}>
-          {TABS.map(([id, name, icon]) => (
-            <button
-              id={`ol-tab-${id}`}
-              class="ol-tab"
-              role="tab"
-              aria-selected={list() === id}
-              aria-controls="ol-panel"
-              tabindex={list() === id ? 0 : -1}
-              title={t(name)}
-              onClick={() => setList(id)}
+    <div class="ol" ref={root}>
+      <PanelHead title={t(PANEL_INFO[props.list].label)} count={countOf(props.list)}>
+        <Show when={fails()}>
+          <button
+            class="ol-failing"
+            aria-pressed={onlyFailing()}
+            aria-label={t("outline.failing", { count: fails() })}
+            title={onlyFailing() ? t("outline.showAll") : t("outline.onlyFailing")}
+            onClick={() => setOnlyFailing(!onlyFailing())}
+          >
+            <Icon name="close" size={12} />
+            {fails()}
+          </button>
+        </Show>
+      </PanelHead>
+      <Show when={searching()}>
+        <PanelSearch
+          label={t("outline.search")}
+          value={query()}
+          onInput={setQuery}
+          onNext={() => root.querySelector<HTMLElement>('[role="treeitem"]')?.focus()}
+        />
+      </Show>
+      <div class="ol-panel">
+        <Show
+          when={countOf(props.list)}
+          fallback={<PanelEmpty icon={PANEL_INFO[props.list].icon} text={t(HINTS[props.list])} />}
+        >
+          <Show when={props.list !== "variables"} fallback={<VariableList />}>
+            <Show
+              when={entries().length}
+              fallback={<p class="ol-hint">{t("outline.noHits", { query: query().trim() })}</p>}
             >
-              <Icon name={icon} />
-              <span class="ol-tab-name">{t(name)}</span>
-              <span class="ol-count" classList={{ fail: id === "checks" && failing().length > 0 }}>
-                {id === "checks" && failing().length ? `✗ ${failing().length}` : countOf(id)}
-              </span>
-            </button>
-          ))}
-        </div>
-        <div id="ol-panel" class="ol-panel" role="tabpanel" aria-labelledby={`ol-tab-${list()}`}>
-          <Show when={countOf(list())} fallback={<EmptyHint tab={list()} />}>
-            <Show when={list() !== "variables"} fallback={<VariableList />}>
-              <Tree tab={list()} />
+              <Tree tab={props.list} entries={entries()} />
             </Show>
           </Show>
-        </div>
-      </Show>
+        </Show>
+      </div>
     </div>
   );
 }
 
-/** What the sidebar shows when no notebook is open, with the notebook actions as its footer. */
-export function DocumentOutline(props: {
-  onNew: () => void;
-  onOpen: () => void;
-  recent: { path: string; name: string }[];
-  onRecent: (path: string) => void;
-}) {
-  return (
-    <>
-      <DocumentLists />
-      {/* a notebook is a folder, which a page on the web can't open */}
-      <Show when={!isWeb}>
-        <div class="sidebar-foot ol-foot">
-          <button class="nb-new" onClick={props.onNew}>
-            {t("outline.newNotebook")}
-          </button>
-          <button class="nb-new" onClick={props.onOpen}>
-            {t("outline.openNotebook")}
-          </button>
-          <Show when={props.recent.length}>
-            <p class="ol-recent-head">{t("outline.recent")}</p>
-            <For each={props.recent}>
-              {(r) => (
-                <button class="nb-new" title={r.path} onClick={() => props.onRecent(r.path)}>
-                  {r.name}
-                </button>
-              )}
-            </For>
-          </Show>
-        </div>
-      </Show>
-    </>
+/** Put the keyboard in the list that shows: its first entry. */
+export function focusList() {
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLElement>('.ol-tree [tabindex="0"], .ol-search input')?.focus(),
   );
 }

@@ -7,6 +7,10 @@ export const [focusMode, setFocusMode] = createSignal(false);
 /** Commands about a part of the window that focus mode hides: choosing one ends it. */
 export const ENDS_FOCUS = new Set([
   "toggle_sidebar",
+  "show_notebook",
+  "show_headings",
+  "show_figures",
+  "show_checks",
   "show_variables",
   "search_notebook",
   "toggle_inspector",

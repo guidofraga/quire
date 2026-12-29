@@ -73,6 +73,7 @@ The system's font (`--font-ui`), in five sizes. The sizes and the 16 px line are
 
 - One filled button per view: Share in the toolbar, the main action in a dialog.
 - A toolbar button has no border and no background until the pointer is on it.
+- A value in a list that can be changed has a quiet ground and gets its border from the pointer or the focus: thirty bordered fields in a column would be all one sees.
 - A field and a select have the same height and border (`--field-border`, 3:1 against the window).
 
 ## 5. Colour
@@ -84,9 +85,13 @@ The system's font (`--font-ui`), in five sizes. The sizes and the 16 px line are
 
 ## 6. Layout
 
-The toolbar runs across the whole window. Under it are three areas: the sidebar (where you are going), the page (what you are doing), the Inspector (about what is selected).
+The toolbar runs across the whole window. Under it are three areas: the sidebar (where you are going) with the strip of icons that chooses its panel, the page (what you are doing), the Inspector (about what is selected).
 
 **The two panels are a pair.** Both start under the toolbar and end at the foot of the window, on the same surface, with a line towards the page. Both slide at the same speed. Each has one button, at its own edge of the toolbar, that stays in place and is lit while the panel is open. Opening or closing a panel moves the page and nothing in the toolbar.
+
+**The strip of icons** (`Rail.tsx`) is 48 px wide, a shade darker than the panels so that it needs no line, and holds icons of 18 px in `--control-l` squares. The one lit is the panel that shows. A name comes beside an icon after a moment, and at once for the next ones. It is for places, not for actions: what a panel can do is in the panel's head. Settings, at its foot, is the one exception.
+
+**Every panel starts alike**: a head of 48 px with its name, how many entries it has, and its actions at the right. Under it comes a search when the list is long, then the rows. The current row has a neutral ground in every panel, so that the accent is left for the strip.
 
 On a Mac the window's buttons are in the middle of the toolbar's height (`trafficLightPosition` in `tauri.conf.json`, where macOS keeps it when the title changes): a new `--bar` needs a new position there.
 
@@ -145,6 +150,7 @@ Errors and failing checks never leave the toolbar, and the document's name is cu
 | [Fluent 2](https://fluent2.microsoft.design/layout) | The 4 px base; closeness as the way to group; corners that grow with the surface (4, 8, 12) |
 | [Atlassian](https://atlassian.design/foundations/spacing) | Small steps inside components and large ones between them; corners by role ([radius](https://atlassian.design/foundations/radius)): 6 for controls, 8 for menus, 12 for dialogs |
 | [Obsidian](https://docs.obsidian.md/Reference/CSS+variables/Foundations/Spacing) | One set of tokens on a 4 px grid that the whole window keeps to; interface type apart from the document's |
+| [Linear](https://linear.app/now/how-we-redesigned-the-linear-ui) | Navigation that is dense and quiet, with labels, icons and buttons on the same lines |
 | [Notion](https://www.notion.com/help/sidebar) | A sidebar that hides with one key, and row actions that show on hover (and on focus) |
 | Arc and [Dia](https://browsercompany.substack.com/p/the-strategy-behind-dias-design) | A window that leaves the content alone; one obvious way to do each thing, and few novelties |
 
