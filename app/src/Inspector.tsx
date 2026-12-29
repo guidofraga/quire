@@ -73,6 +73,8 @@ import { type Key, t } from "./i18n";
 import { prettyValue } from "./math";
 import type { Control, Region } from "./types";
 import { Check, Field, Select } from "./controls";
+import { listTitle, OWN_WORDS } from "./labels";
+import { WordFields } from "./WordFields";
 import { bodySize, type FontPreset, PRESETS, type PresetInfo, presetOf, SERIF_FONT } from "./typography";
 
 const lang = () => state.doc.meta?.lang;
@@ -1239,8 +1241,43 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                   />
                 </Field>
                 <Field label={t("inspector.title")}>
-                  <Text value={String(r().title ?? "")} onCommit={(v) => updateRegion(r().id, { title: v })} />
+                  <Text
+                    value={listTitle(r())}
+                    placeholder={t("words.nothing")}
+                    // emptied, it stays so: a list without a title, not one with the language's
+                    onCommit={(v) =>
+                      updateRegion(r().id, (d) => {
+                        d.title = withLocalized(d.title, v, lang());
+                      })
+                    }
+                  />
                 </Field>
+                <Show when={r().of !== "revisions"}>
+                  <Check
+                    checked={r().pages !== false}
+                    label={t("inspector.listPages")}
+                    onChange={(on) => updateRegion(r().id, { pages: on ? undefined : false })}
+                  />
+                </Show>
+                <Show when={r().of === "checks"}>
+                  <Check
+                    checked={r().marks !== false}
+                    label={t("inspector.listMarks")}
+                    onChange={(on) => updateRegion(r().id, { marks: on ? undefined : false })}
+                  />
+                  <Check
+                    checked={r().total !== false}
+                    label={t("inspector.listTotal")}
+                    onChange={(on) => updateRegion(r().id, { total: on ? undefined : false })}
+                  />
+                  <Show when={r().total !== false}>
+                    <WordFields words={OWN_WORDS.checks.filter((w) => w !== "fails")} />
+                    <p class="insp-hint">{t("words.hint")}</p>
+                  </Show>
+                </Show>
+                <Show when={r().of === "revisions"}>
+                  <WordFields words={OWN_WORDS.revisions} />
+                </Show>
               </Match>
             </Switch>
           </Section>

@@ -8,6 +8,7 @@ import { pageGeom, type PageGeom, SHEET_GAP } from "./pages";
 import type { Doc, Localized, Region, Report, RegionView } from "./types";
 import { forgetChanges, noteReport } from "./changes";
 import { t } from "./i18n";
+import { docWord } from "./labels";
 
 /** SMath's grid: imported coordinates are multiples of 9 px. */
 export const GRID = 9;
@@ -1683,6 +1684,8 @@ let evaluating: () => boolean = () => false;
 export function trackReports(pending: () => boolean) {
   evaluating = pending;
 }
+/** Whether the results shown may be older than the document. */
+export const resultsPending = () => evaluating();
 
 /**
  * Show an engine report, holding back the errors the edit in progress would cause. `fresh`: it is
@@ -2245,10 +2248,10 @@ export function insertContents(of: ContentsKind) {
   const [x, y] = state.caret ?? [0, snap(contentBottom() + GRID)];
   // the title is written into the document: its words, not the interface's (#11, phase 2)
   const title = {
-    headings: "Contents",
-    figures: "List of Figures",
-    tables: "List of Tables",
-    checks: "Summary of Checks",
+    headings: docWord("contentsTitle"),
+    figures: docWord("figuresTitle"),
+    tables: docWord("tablesTitle"),
+    checks: docWord("checksTitle"),
     // left out: the page prints them in the document's language
     inputs: undefined,
     revisions: undefined,

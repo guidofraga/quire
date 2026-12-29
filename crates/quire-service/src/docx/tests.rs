@@ -803,12 +803,85 @@ fn the_words_a_document_prints_for_itself_are_in_its_language() -> TestResult {
     let body = text(&files, "word/document.xml")?;
     // the contents title and its empty list, then the summary of the one failing check
     assert!(body.contains(">Sumário<"), "{body}");
-    assert!(body.contains("Nada para listar ainda."), "{body}");
+    // what the page tells who edits an empty list isn't part of the document
+    assert!(!body.contains("Nada para listar"), "{body}");
     assert!(body.contains(">Resumo das verificações<"), "{body}");
     assert!(body.contains("1 de 1 não passam"), "{body}");
     for english in ["Contents", "Nothing to list yet", "failing", "fails"] {
         assert!(!body.contains(english), "{english} in a Portuguese document: {body}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_document_sets_or_leaves_out_the_words_it_prints_for_itself() -> TestResult {
+    let doc = |words: serde_json::Value, marks: bool, list: serde_json::Value| {
+        let mut doc = serde_json::json!({
+            "format": "quire/1",
+            "meta": {"lang": "pt-BR"},
+            "settings": {"words": words, "checks": {"marks": marks}},
+            "regions": [
+                {"id": "chk", "kind": "toc", "of": "checks", "at": [0, 0]},
+                {"id": "a", "kind": "math", "expr": "1 m < 2 m", "at": [0, 160]},
+                {"id": "b", "kind": "math", "expr": "1 m > 2 m", "at": [0, 190]},
+                {"id": "s", "kind": "solve", "at": [0, 230],
+                 "guesses": ["x := 1 m"], "given": ["x == 2 m"], "find": "find(x)"}
+            ]
+        });
+        for (key, value) in list.as_object().into_iter().flatten() {
+            doc["regions"][0][key] = value.clone();
+        }
+        doc
+    };
+    let paras = |doc: serde_json::Value| -> std::result::Result<Vec<String>, Box<dyn std::error::Error>> {
+        let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+        let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+        Ok(xml.descendants().filter(|n| is(n, W, "p")).map(|p| words(&p)).collect())
+    };
+    let none = || serde_json::json!({});
+    let has = |all: &[String], said: &str| all.iter().any(|p| p.contains(said));
+
+    let plain = paras(doc(none(), true, none()))?;
+    for said in ["Resumo das verificações", "1 de 2 não passam", "✗ não passa", "Dado"] {
+        assert!(has(&plain, said), "no {said}: {plain:#?}");
+    }
+
+    let own = serde_json::json!({"someFailing": "Atender {f} de {n}", "fails": "", "given": "Sabendo que"});
+    let own = paras(doc(own, true, none()))?;
+    assert!(own.iter().any(|p| p == "Atender 1 de 2"), "{own:#?}");
+    assert!(own.iter().any(|p| p.ends_with('✗')) && !has(&own, "não passa"), "{own:#?}");
+    assert!(has(&own, "Sabendo que"), "{own:#?}");
+
+    // nothing but the checks themselves
+    let list = serde_json::json!({"title": "", "total": false, "pages": false});
+    let bare = paras(doc(serde_json::json!({"given": ""}), false, list))?;
+    for gone in ["Resumo", "1 de 2", "Dado", "\u{2003}✓", "\u{2003}✗"] {
+        assert!(!has(&bare, gone), "{gone}: {bare:#?}");
+    }
+    assert!(bare.iter().any(|p| p.starts_with("✓\u{2002}")), "the list still says what passes: {bare:#?}");
+    let bare = paras(doc(none(), false, serde_json::json!({"marks": false})))?;
+    assert!(!has(&bare, "✓") && !has(&bare, "✗"), "{bare:#?}");
+    assert!(has(&bare, "1 de 2 não passam"), "{bare:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_signature_that_no_longer_holds_says_so_whatever_the_words() -> TestResult {
+    let doc = |said: &str| {
+        serde_json::json!({
+            "format": "quire/1",
+            "meta": {"review": {"prepared": {"name": "Ana", "date": "2026-12-20", "mark": "0123456789abcdef01234567"}}},
+            "settings": {"words": {"changedSince": said, "prepared": "Author"}},
+            "regions": [{"id": "rev", "kind": "toc", "of": "revisions", "at": [0, 0]}]
+        })
+    };
+    let body = |doc: &serde_json::Value| -> std::result::Result<String, Box<dyn std::error::Error>> {
+        let files = unpack(&crate::export_docx(doc, &DocxOptions::default(), None)?)?;
+        Ok(text(&files, "word/document.xml")?.to_string())
+    };
+    assert!(body(&doc("  "))?.contains("Changed since signed"));
+    let own = body(&doc("Edited later"))?;
+    assert!(own.contains("Edited later") && own.contains(">Author<"), "{own}");
     Ok(())
 }
 

@@ -75,6 +75,7 @@ import {
   cuts,
   flash,
   flashWarning,
+  resultsPending,
   insertRegion,
   layout,
   type Placed,
@@ -757,13 +758,16 @@ export function mergeCells() {
   const filled = [[box.r0, box.c0] as [number, number], ...covered(box)].filter(([i, j]) => rows[i]?.[j]?.trim());
   // texts are joined; a number or a formula stays in its cell, where other formulas read it
   const counts = ([i, j]: [number, number]) =>
-    rows[i][j].trimStart().startsWith("=") || isNumeric(state.views[t.id]?.cells?.[i]?.[j]?.result);
+    rows[i][j].trimStart().startsWith("=") ||
+    isNumeric(state.views[t.id]?.cells?.[i]?.[j]?.result) ||
+    // just typed, its result is still on its way: what may be a number is taken for one
+    (resultsPending() && /[\d=]/.test(rows[i][j]));
   const first = filled.length > 0 && filled[0][0] === box.r0 && filled[0][1] === box.c0;
-  if (filled.some(counts) && !(first && filled.length === 1)) return flash(tr("table.mergeFilled"));
+  if (filled.some(counts) && !(first && filled.length === 1)) return flashWarning(tr("table.mergeFilled"));
   // nor is a text joined or moved when a formula reads it: its result could change
   if (filled.length > 1 || (filled.length === 1 && !first)) {
     const reader = readerOf(t, filled);
-    if (reader) return flash(tr("table.mergeRead", { cell: reader }));
+    if (reader) return flashWarning(tr("table.mergeRead", { cell: reader }));
   }
   const text = filled.map(([i, j]) => rows[i][j]).join(" ");
   editRows(t.id, (all, r) => {

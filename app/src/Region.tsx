@@ -25,8 +25,19 @@ import {
   shownUtilisation,
   utilisationLevel,
   utilisationText,
+  checkMarks,
 } from "./checks";
-import { captionLabel, continuedLabel, defaultLabel, docWord, labelKey, labelPattern, writtenDate } from "./labels";
+import {
+  captionLabel,
+  continuedLabel,
+  defaultLabel,
+  type DocWord,
+  docWord,
+  labelKey,
+  labelPattern,
+  listTitle,
+  writtenDate,
+} from "./labels";
 import { changedSince, revisionsOf, ROLES, signatureOf } from "./review";
 import { openPopover } from "./Popover";
 import { CommentMark } from "./CommentPanel";
@@ -510,7 +521,7 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
           <span class="sr-only">{mathWords(props.r.id, false)}</span>
           <MathInPlace r={props.r} said={said} />
         </Show>
-        <Show when={comparison()}>
+        <Show when={comparison() && (checkMarks() || shownUtilisation(props.r.id) !== undefined)}>
           <span
             class="check-badge"
             aria-hidden="true"
@@ -518,7 +529,7 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
             title={check() ? t("region.checkPasses") : t("region.checkFails")}
           >
             {/* printed: the document's words, not the interface's (#11, phase 2) */}
-            {check() ? "✓" : `✗ ${docWord("fails")}`}
+            {checkMarks() && (check() ? "✓" : `✗ ${docWord("fails")}`.trimEnd())}
             <Show when={shownUtilisation(props.r.id)}>
               {(u) => <span class={`utilisation ${utilisationLevel(u())}`}>{utilisationText(u())}</span>}
             </Show>
@@ -817,6 +828,24 @@ export const headingOf = (html: string | undefined) => {
   return (doc.querySelector("h1, h2, h3, h4, h5, h6") ?? doc.body).textContent?.trim() ?? "";
 };
 
+/** A list's title: its own, else what the document's language calls it. An empty one takes no room. */
+const ListTitle = (props: { r: Region }) => (
+  <Show when={listTitle(props.r)}>{(title) => <div class="contents-title">{title()}</div>}</Show>
+);
+
+/** Whether a list prints page numbers: in page view, unless it was told not to. */
+const listsPages = (r: Region) => layout().pageView && r.pages !== false;
+
+/** The page a row of a list ends with. */
+const RowPage = (props: { list: Region; page: number }) => (
+  <Show when={listsPages(props.list)}>
+    <span class="contents-page">{props.page}</span>
+  </Show>
+);
+
+/** What an empty list says to who edits the document: not printed. */
+const EmptyList = (props: { word: DocWord }) => <div class="contents-empty hint">{docWord(props.word)}</div>;
+
 /** Insert ▸ Summary of Checks: every check, ✓ or ✗, kept current. */
 function ChecksBody(props: { p: Placed }) {
   const r = () => props.p.region;
@@ -830,12 +859,14 @@ function ChecksBody(props: { p: Placed }) {
   // rows stay in place as the layout changes; each one updates only what changed in it
   return (
     <div class="contents checks-summary" style={{ width: `${Math.min(availableWidth(props.p.x), 640)}px` }}>
-      <div class="contents-title">{String(r().title ?? docWord("checksTitle"))}</div>
-      <Show when={checks().length} fallback={<div class="contents-empty">{docWord("noChecks")}</div>}>
-        <div class="checks-total" classList={{ failing: failing().length > 0 }}>
-          {summary()}
-        </div>
-        <Index each={checks()}>{(c) => <CheckRow c={c()} start={start()} />}</Index>
+      <ListTitle r={props.p.region} />
+      <Show when={checks().length} fallback={<EmptyList word="noChecks" />}>
+        <Show when={r().total !== false && summary()}>
+          <div class="checks-total" classList={{ failing: failing().length > 0 }}>
+            {summary()}
+          </div>
+        </Show>
+        <Index each={checks()}>{(c) => <CheckRow list={r()} c={c()} start={start()} />}</Index>
       </Show>
     </div>
   );
@@ -862,7 +893,7 @@ const goesTo = (id: () => string) => ({
   },
 });
 
-function CheckRow(props: { c: Check; start: number }) {
+function CheckRow(props: { list: Region; c: Check; start: number }) {
   // regions keep their identity across layouts, so this changes only when the row shows another region
   const region = createMemo(() => regionOf(props.c.id));
   const label = createMemo(() => {
@@ -875,7 +906,7 @@ function CheckRow(props: { c: Check; start: number }) {
         (r.caption ? localized(r.caption.text, state.doc.meta?.lang) : "") ||
         (r.name as string | undefined) ||
         docWord("table");
-      return esc(`${name} · ${c.row || docWord("row", { n: c.cell[0] + 1 })}`);
+      return esc([name, c.row || docWord("row", { n: c.cell[0] + 1 })].filter(Boolean).join(" · "));
     }
     // the comparison itself, typeset, and its note if it has one
     const input = v?.input?.t === "Define" ? v.input.c.rhs : v?.input;
@@ -884,17 +915,17 @@ function CheckRow(props: { c: Check; start: number }) {
   });
   return (
     <div class="contents-row" data-ref={props.c.id} {...goesTo(() => props.c.id)} title={t("region.goTo")}>
-      <span class="checks-mark" classList={{ pass: props.c.pass, fail: !props.c.pass }}>
-        {props.c.pass ? "✓" : "✗"}
-      </span>
+      <Show when={props.list.marks !== false}>
+        <span class="checks-mark" classList={{ pass: props.c.pass, fail: !props.c.pass }}>
+          {props.c.pass ? "✓" : "✗"}
+        </span>
+      </Show>
       <span class="contents-label" innerHTML={label()} />
-      <span class="contents-dots" />
+      <span class="contents-dots" classList={{ bare: !listsPages(props.list) }} />
       <Show when={props.c.math === undefined ? undefined : shownUtilisation(props.c.math)}>
         {(u) => <span class={`checks-utilisation ${utilisationLevel(u())}`}>{utilisationText(u())}</span>}
       </Show>
-      <Show when={layout().pageView}>
-        <span class="contents-page">{props.c.page + props.start}</span>
-      </Show>
+      <RowPage list={props.list} page={props.c.page + props.start} />
     </div>
   );
 }
@@ -904,15 +935,15 @@ function InputsBody(props: { p: Placed }) {
   const start = () => (state.doc.page?.pageNumber as { start?: number } | undefined)?.start ?? 1;
   return (
     <div class="contents inputs-summary" style={{ width: `${Math.min(availableWidth(props.p.x), 640)}px` }}>
-      <div class="contents-title">{String(props.p.region.title ?? docWord("inputsTitle"))}</div>
-      <Show when={inputs().length} fallback={<div class="contents-empty">{docWord("noInputs")}</div>}>
-        <Index each={inputs()}>{(input) => <InputRow input={input()} start={start()} />}</Index>
+      <ListTitle r={props.p.region} />
+      <Show when={inputs().length} fallback={<EmptyList word="noInputs" />}>
+        <Index each={inputs()}>{(input) => <InputRow list={props.p.region} input={input()} start={start()} />}</Index>
       </Show>
     </div>
   );
 }
 
-function InputRow(props: { input: Input; start: number }) {
+function InputRow(props: { list: Region; input: Input; start: number }) {
   const label = createMemo(() => {
     const v = state.views[props.input.id];
     const r = regionOf(props.input.region);
@@ -929,10 +960,8 @@ function InputRow(props: { input: Input; start: number }) {
       title={t("region.goTo")}
     >
       <span class="contents-label" innerHTML={label()} />
-      <span class="contents-dots" />
-      <Show when={layout().pageView}>
-        <span class="contents-page">{props.input.page + props.start}</span>
-      </Show>
+      <span class="contents-dots" classList={{ bare: !listsPages(props.list) }} />
+      <RowPage list={props.list} page={props.input.page + props.start} />
     </div>
   );
 }
@@ -942,7 +971,7 @@ function RevisionsBody(props: { p: Placed }) {
   const revisions = () => revisionsOf(state.doc);
   return (
     <div class="contents revisions" style={{ width: `${Math.min(availableWidth(props.p.x), 640)}px` }}>
-      <div class="contents-title">{String(props.p.region.title ?? docWord("revisionsTitle"))}</div>
+      <ListTitle r={props.p.region} />
       <Show when={revisions().length} fallback={<div class="contents-empty">{docWord("noRevisions")}</div>}>
         <table>
           <thead>
@@ -1062,9 +1091,9 @@ function ContentsBody(props: { p: Placed }) {
   // rows stay in place as the layout changes; each one updates only what changed in it
   return (
     <div class="contents" style={{ width: `${Math.min(availableWidth(props.p.x), 640)}px` }}>
-      <div class="contents-title">{String(r().title ?? docWord("contentsTitle"))}</div>
+      <ListTitle r={props.p.region} />
       {/* printed with the document: its words, not the interface's (#11, phase 2) */}
-      <Show when={entries().length} fallback={<div class="contents-empty">{docWord("nothingToList")}</div>}>
+      <Show when={entries().length} fallback={<EmptyList word="nothingToList" />}>
         <Index each={entries()}>
           {(e) => (
             <div
@@ -1077,10 +1106,8 @@ function ContentsBody(props: { p: Placed }) {
                 <span class="contents-num">{e().number}</span>
               </Show>
               <span class="contents-label">{e().label}</span>
-              <span class="contents-dots" />
-              <Show when={layout().pageView}>
-                <span class="contents-page">{e().page + start()}</span>
-              </Show>
+              <span class="contents-dots" classList={{ bare: !listsPages(r()) }} />
+              <RowPage list={r()} page={e().page + start()} />
             </div>
           )}
         </Index>

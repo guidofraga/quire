@@ -498,11 +498,11 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
     let pick = |l: &str| -> Option<&'static str> {
         Some(match (l, key) {
             ("en", "contentsTitle") => "Contents",
-            ("en", "noChecks") => "No checks yet: write a comparison, like σ ≤ f.y.",
+            ("en", "figuresTitle") => "List of Figures",
+            ("en", "tablesTitle") => "List of Tables",
+            ("en", "given") => "Given",
             ("en", "inputsTitle") => "Summary of Inputs",
             ("en", "checksTitle") => "Summary of Checks",
-            ("en", "noInputs") => "No inputs yet: define a value, like L := 6 m.",
-            ("en", "nothingToList") => "Nothing to list yet.",
             ("en", "fails") => "fails",
             ("en", "oneCheckPassing") => "1 check, passing",
             ("en", "allPass") => "All {n} checks pass",
@@ -521,11 +521,11 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("en", "unsigned") => "Not signed",
             ("en", "changedSince") => "Changed since signed",
             ("pt", "contentsTitle") => "Sumário",
-            ("pt", "noChecks") => "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y.",
+            ("pt", "figuresTitle") => "Lista de figuras",
+            ("pt", "tablesTitle") => "Lista de tabelas",
+            ("pt", "given") => "Dado",
             ("pt", "inputsTitle") => "Resumo dos dados de entrada",
             ("pt", "checksTitle") => "Resumo das verificações",
-            ("pt", "noInputs") => "Nenhum dado de entrada ainda: defina um valor, como L := 6 m.",
-            ("pt", "nothingToList") => "Nada para listar ainda.",
             ("pt", "fails") => "não passa",
             ("pt", "oneCheckPassing") => "1 verificação, atendida",
             ("pt", "allPass") => "Todas as {n} verificações passam",
@@ -544,11 +544,11 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("pt", "unsigned") => "Não assinado",
             ("pt", "changedSince") => "Alterado desde a assinatura",
             ("es", "contentsTitle") => "Contenido",
-            ("es", "noChecks") => "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y.",
+            ("es", "figuresTitle") => "Lista de figuras",
+            ("es", "tablesTitle") => "Lista de tablas",
+            ("es", "given") => "Dado",
             ("es", "inputsTitle") => "Resumen de datos de entrada",
             ("es", "checksTitle") => "Resumen de comprobaciones",
-            ("es", "noInputs") => "Aún no hay datos de entrada: define un valor, como L := 6 m.",
-            ("es", "nothingToList") => "Aún no hay nada que listar.",
             ("es", "fails") => "no cumple",
             ("es", "oneCheckPassing") => "1 comprobación, cumple",
             ("es", "allPass") => "Las {n} comprobaciones cumplen",
@@ -605,11 +605,6 @@ fn ruled_table(rows: &[Vec<String>], shares: &[f64], ind: i64, width: f64) -> Bl
         "<w:tbl><w:tblPr><w:tblW w:w=\"{}\" w:type=\"dxa\"/><w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>{body}</w:tbl>",
         widths.iter().sum::<i64>()
     ))
-}
-
-/// [`doc_word`] with its `{n}` and `{f}` filled in.
-fn doc_word_n(lang: Option<&str>, key: &str, n: usize, f: usize) -> String {
-    doc_word(lang, key).replace("{n}", &n.to_string()).replace("{f}", &f.to_string())
 }
 
 /// "Figure {n} –" and friends, per language, as `labels.ts` has them.
@@ -782,6 +777,41 @@ pub(crate) struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
+    /// A printed word: the document's own (`settings.words`, where "" prints nothing), else its
+    /// language's, as `docWord` in `labels.ts`.
+    fn word(&self, key: &str) -> String {
+        let own = self.doc.settings.extra.get("words").and_then(|w| w.get(key)).and_then(Json::as_str);
+        // a signature that no longer holds always says so, in whatever words
+        let own = own.filter(|w| key != "changedSince" || !w.trim().is_empty());
+        own.unwrap_or_else(|| doc_word(self.lang.as_deref(), key)).to_string()
+    }
+
+    /// [`Self::word`] with its `{n}` and `{f}` filled in.
+    fn word_n(&self, key: &str, n: usize, f: usize) -> String {
+        self.word(key).replace("{n}", &n.to_string()).replace("{f}", &f.to_string())
+    }
+
+    /// ✓ / ✗ after a check, coloured as on the page; nothing in a document that hides them
+    /// (`settings.checks.marks`).
+    fn badge(&self, pass: bool, words: bool) -> String {
+        let marks = self.doc.settings.extra.get("checks").and_then(|c| c.get("marks"));
+        if marks.and_then(Json::as_bool) == Some(false) {
+            return String::new();
+        }
+        let rpr = RPr {
+            bold: true,
+            size: Some(if words { 17 } else { 15 }),
+            color: Some(if pass { PASS_COLOR } else { FAIL_COLOR }.into()),
+            ..RPr::default()
+        };
+        let text = match (pass, words) {
+            (true, _) => "\u{2003}✓".to_string(),
+            (false, true) => format!("\u{2003}✗ {}", self.word("fails")).trim_end().to_string(),
+            (false, false) => "\u{2003}✗".to_string(),
+        };
+        rpr.text(&text)
+    }
+
     pub(crate) fn next_bookmark(&mut self) -> u32 {
         self.bookmarks += 1;
         self.bookmarks
@@ -874,7 +904,7 @@ impl<'a> Writer<'a> {
             line.push_str(&mark.text(" #ERROR"));
         }
         if let Some(pass) = check {
-            line.push_str(&badge(pass, true, self.lang.as_deref()));
+            line.push_str(&self.badge(pass, true));
             if let Some(u) = self.utilisation(v) {
                 line.push_str(&utilisation_run(u));
             }
@@ -1150,7 +1180,7 @@ impl<'a> Writer<'a> {
                     let display = crate::result_display(self.doc, r);
                     content.push_str(&display_line(display, input, v, shown, &style));
                     if comparison {
-                        content.push_str(&badge(check == Some(true), true, self.lang.as_deref()));
+                        content.push_str(&self.badge(check == Some(true), true));
                         if let Some(u) = self.utilisation(v) {
                             content.push_str(&utilisation_run(u));
                         }
@@ -1663,7 +1693,7 @@ impl<'a> Writer<'a> {
                     && v.error.is_none()
                     && let Some(holds) = v.check
                 {
-                    content.push_str(&badge(holds, false, w.lang.as_deref()));
+                    content.push_str(&w.badge(holds, false));
                 }
             }
             let mut p = PPr { after: Some(40), ..PPr::default() };
@@ -1681,10 +1711,11 @@ impl<'a> Writer<'a> {
             cell.push_str(&line(self, format!("{}:g{n}", r.id), false, false, false));
         }
         let given = RPr { bold: true, size: Some(18), color: Some("1F2937".into()), ..RPr::default() };
-        cell.push_str(
-            &Block::Para(PPr { before: Some(40), after: Some(20), ..PPr::default() }, given.text("Given"))
-                .xml(),
-        );
+        let word = self.word("given");
+        if !word.is_empty() {
+            let above = PPr { before: Some(40), after: Some(20), ..PPr::default() };
+            cell.push_str(&Block::Para(above, given.text(&word)).xml());
+        }
         for n in 0..lines("given") {
             cell.push_str(&line(self, format!("{}:c{n}", r.id), true, false, false));
         }
@@ -1720,36 +1751,38 @@ impl<'a> Writer<'a> {
 
     fn contents(&mut self, r: &Region, ind: i64, room: f64) -> Vec<Block> {
         let of = r.extra.get("of").and_then(Json::as_str).unwrap_or("headings").to_string();
-        let title = r
-            .extra
-            .get("title")
-            .and_then(Json::as_str)
-            .unwrap_or(doc_word(
-                self.lang.as_deref(),
-                match of.as_str() {
-                    "revisions" => "revisionsTitle",
-                    "inputs" => "inputsTitle",
-                    "checks" => "checksTitle",
-                    _ => "contentsTitle",
-                },
-            ))
-            .to_string();
+        let title = self.text_of(r, "title").unwrap_or_else(|| {
+            self.word(match of.as_str() {
+                "revisions" => "revisionsTitle",
+                "inputs" => "inputsTitle",
+                "checks" => "checksTitle",
+                "figures" => "figuresTitle",
+                "tables" => "tablesTitle",
+                _ => "contentsTitle",
+            })
+        });
         let width = room.min(640.0);
         let tab = twips(width) + ind;
-        let mut out = vec![Block::Para(
-            PPr { style: Some("TOCHeading".into()), ind_left: ind, keep_next: true, ..PPr::default() },
-            RPr::default().text(&title),
-        )];
+        let pages = r.extra.get("pages").and_then(Json::as_bool) != Some(false);
+        let mut out = Vec::new();
+        if !title.is_empty() {
+            out.push(Block::Para(
+                PPr { style: Some("TOCHeading".into()), ind_left: ind, keep_next: true, ..PPr::default() },
+                RPr::default().text(&title),
+            ));
+        }
         if of == "revisions" {
             out.extend(self.revisions_block(ind, width));
             return out;
         }
         if of == "checks" {
-            out.extend(self.checks_list(ind, tab));
+            let total = r.extra.get("total").and_then(Json::as_bool) != Some(false);
+            let marks = r.extra.get("marks").and_then(Json::as_bool) != Some(false);
+            out.extend(self.checks_list(ind, tab, pages, total, marks));
             return out;
         }
         if of == "inputs" {
-            out.extend(self.inputs_list(ind, tab));
+            out.extend(self.inputs_list(ind, tab, pages));
             return out;
         }
         // the entries as Word would write them, so the list reads right before Word updates it
@@ -1788,6 +1821,9 @@ impl<'a> Writer<'a> {
             "tables" => "TOC \\h \\z \\c \"Table\"",
             _ => "TOC \\o \"1-6\" \\h \\z \\u",
         };
+        // `\n`: a list of its entries alone
+        let instr = if pages { instr.to_string() } else { format!("{instr} \\n") };
+        let instr = instr.as_str();
         let rpr = RPr::default();
         let begin = format!(
             "{}{}{}",
@@ -1799,11 +1835,8 @@ impl<'a> Writer<'a> {
         if entries.is_empty() {
             out.push(Block::Para(
                 PPr { ind_left: ind, ..PPr::default() },
-                format!(
-                    "{begin}{}{end}",
-                    RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() }
-                        .text(doc_word(self.lang.as_deref(), "nothingToList"))
-                ),
+                // what the page says there is for who edits: not printed, nor exported
+                format!("{begin}{end}"),
             ));
             return out;
         }
@@ -1814,11 +1847,10 @@ impl<'a> Writer<'a> {
                 c.push_str(&begin);
             }
             c.push_str(&format!(
-                "<w:hyperlink w:anchor=\"{}\" w:history=\"1\">{}{}{}</w:hyperlink>",
+                "<w:hyperlink w:anchor=\"{}\" w:history=\"1\">{}{}</w:hyperlink>",
                 bookmark(TOC, &id),
                 rpr.text(&label),
-                rpr.raw("<w:tab/>"),
-                rpr.text(&page)
+                if pages { page_after_tab(&page) } else { String::new() }
             ));
             if i + 1 == n {
                 c.push_str(&end);
@@ -1852,13 +1884,13 @@ impl<'a> Writer<'a> {
     /// signed. A signature of a document changed since says so, as on the page.
     fn revisions_block(&self, ind: i64, width: f64) -> Vec<Block> {
         let lang = self.lang.as_deref();
-        let word = |key: &str| doc_word(lang, key);
+        let word = |key: &str| self.word(key);
         let none = Json::Null;
         let review = self.doc.meta.get("review").unwrap_or(&none);
         let plain = RPr::default();
         let bold = RPr { bold: true, ..RPr::default() };
         let quiet = RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() };
-        let mut rows = vec![["rev", "date", "description", "by"].map(|k| bold.text(word(k))).to_vec()];
+        let mut rows = vec![["rev", "date", "description", "by"].map(|k| bold.text(&word(k))).to_vec()];
         for r in review::revisions(review) {
             rows.push(vec![
                 plain.text(review::said(r, "rev")),
@@ -1868,23 +1900,23 @@ impl<'a> Writer<'a> {
             ]);
         }
         let mut out = if rows.len() == 1 {
-            vec![Block::Para(PPr { ind_left: ind, ..PPr::default() }, quiet.text(word("noRevisions")))]
+            vec![Block::Para(PPr { ind_left: ind, ..PPr::default() }, quiet.text(&word("noRevisions")))]
         } else {
             vec![ruled_table(&rows, &[0.1, 0.18, 0.47, 0.25], ind, width)]
         };
         // two tables in a row would be read as one
         out.push(Block::Para(PPr { after: Some(60), ..PPr::default() }, String::new()));
         let signed = review::ROLES.map(|role| {
-            let mut row = vec![bold.text(word(role))];
+            let mut row = vec![bold.text(&word(role))];
             if let Some(s) = review::signature(review, role) {
                 let mark = review::said(s, "mark");
                 let changed = !mark.is_empty() && self.mark.as_deref().is_some_and(|now| now != mark);
                 let fail = RPr { bold: true, color: Some(FAIL_COLOR.into()), ..RPr::default() };
                 row.push(plain.text(review::said(s, "name")));
                 row.push(plain.text(&written_date(review::said(s, "date"), lang)));
-                row.push(if changed { fail.text(word("changedSince")) } else { String::new() });
+                row.push(if changed { fail.text(&word("changedSince")) } else { String::new() });
             } else {
-                row.extend([quiet.text(word("unsigned")), String::new(), String::new()]);
+                row.extend([quiet.text(&word("unsigned")), String::new(), String::new()]);
             }
             row
         });
@@ -1893,7 +1925,7 @@ impl<'a> Writer<'a> {
     }
 
     /// Insert ▸ Summary of Inputs: every value given, with its note, as written now.
-    fn inputs_list(&mut self, ind: i64, tab: i64) -> Vec<Block> {
+    fn inputs_list(&mut self, ind: i64, tab: i64, pages: bool) -> Vec<Block> {
         let mut out = Vec::new();
         let mut listed = Vec::new();
         for (id, at) in self.found.clone() {
@@ -1924,19 +1956,14 @@ impl<'a> Writer<'a> {
             } else {
                 label
             };
-            let content = format!("{label}{}{}", RPr::default().raw("<w:tab/>"), RPr::default().text(&page));
+            let content = if pages { format!("{label}{}", page_after_tab(&page)) } else { label };
             out.push(list_row(ind, tab, content));
-        }
-        if out.is_empty() {
-            let none = doc_word(self.lang.as_deref(), "noInputs");
-            let quiet = RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() };
-            out.push(Block::Para(PPr { ind_left: ind, ..PPr::default() }, quiet.text(none)));
         }
         out
     }
 
     /// Insert ▸ Summary of Checks: every check with ✓ or ✗, as written now.
-    fn checks_list(&mut self, ind: i64, tab: i64) -> Vec<Block> {
+    fn checks_list(&mut self, ind: i64, tab: i64, pages: bool, total: bool, marks: bool) -> Vec<Block> {
         let mut rows: Vec<(String, String, bool, String)> = Vec::new();
         let found = self.found.clone();
         for (id, at) in &found {
@@ -1967,7 +1994,7 @@ impl<'a> Writer<'a> {
                     .and_then(|t| localized(t, self.lang.as_deref()))
                     .map(str::to_string)
                     .or_else(|| r.extra.get("name").and_then(Json::as_str).map(str::to_string))
-                    .unwrap_or_else(|| doc_word(self.lang.as_deref(), "table").into());
+                    .unwrap_or_else(|| self.word("table"));
                 for (i, row) in cells.iter().enumerate() {
                     for c in row {
                         // a comparison is listed as itself, as one on the page is
@@ -1990,12 +2017,18 @@ impl<'a> Writer<'a> {
                                 .and_then(Json::as_str)
                                 .map(cells::plain)
                                 .filter(|s| !s.is_empty())
-                                .unwrap_or_else(|| doc_word_n(self.lang.as_deref(), "row", i + 1, 0));
+                                .unwrap_or_else(|| self.word_n("row", i + 1, 0));
                             rows.push((
                                 id.clone(),
                                 at.clone(),
                                 pass,
-                                RPr::default().text(&format!("{name} · {first}")),
+                                RPr::default().text(
+                                    &[name.as_str(), &first]
+                                        .into_iter()
+                                        .filter(|s| !s.is_empty())
+                                        .collect::<Vec<_>>()
+                                        .join(" · "),
+                                ),
                             ));
                         }
                     }
@@ -2003,25 +2036,27 @@ impl<'a> Writer<'a> {
             }
         }
         let failing = rows.iter().filter(|r| !r.2).count();
-        let lang = self.lang.as_deref();
-        let total = if rows.is_empty() {
-            doc_word(lang, "noChecks").to_string()
+        let total = if rows.is_empty() || !total {
+            String::new()
         } else if failing > 0 {
-            doc_word_n(lang, "someFailing", rows.len(), failing)
+            self.word_n("someFailing", rows.len(), failing)
         } else if rows.len() == 1 {
-            doc_word(lang, "oneCheckPassing").to_string()
+            self.word_n("oneCheckPassing", 1, 0)
         } else {
-            doc_word_n(lang, "allPass", rows.len(), 0)
+            self.word_n("allPass", rows.len(), 0)
         };
         let total_rpr = RPr {
             bold: true,
             color: Some(if failing > 0 { FAIL_COLOR } else { PASS_COLOR }.into()),
             ..RPr::default()
         };
-        let mut out = vec![Block::Para(
-            PPr { ind_left: ind, after: Some(60), ..PPr::default() },
-            total_rpr.text(&total),
-        )];
+        let mut out = Vec::new();
+        if !total.is_empty() {
+            out.push(Block::Para(
+                PPr { ind_left: ind, after: Some(60), ..PPr::default() },
+                total_rpr.text(&total),
+            ));
+        }
         for (id, at, pass, label) in rows {
             let page =
                 self.opts.pages.get(&at).map(|p| (p + self.page_start()).to_string()).unwrap_or_default();
@@ -2030,7 +2065,11 @@ impl<'a> Writer<'a> {
                 color: Some(if pass { PASS_COLOR } else { FAIL_COLOR }.into()),
                 ..RPr::default()
             };
-            let mut c = mark.text(if pass { "✓\u{2002}" } else { "✗\u{2002}" });
+            let mut c = match (marks, pass) {
+                (false, _) => String::new(),
+                (true, true) => mark.text("✓\u{2002}"),
+                (true, false) => mark.text("✗\u{2002}"),
+            };
             // a check line is bookmarked, and so is a table with a check in it
             if at == id {
                 c.push_str(&format!(
@@ -2040,8 +2079,9 @@ impl<'a> Writer<'a> {
             } else {
                 c.push_str(&label);
             }
-            c.push_str(&RPr::default().raw("<w:tab/>"));
-            c.push_str(&RPr::default().text(&page));
+            if pages {
+                c.push_str(&page_after_tab(&page));
+            }
             out.push(list_row(ind, tab, c));
         }
         out
@@ -2445,25 +2485,14 @@ fn list_row(ind: i64, tab: i64, content: String) -> Block {
     Block::Para(PPr { ind_left: ind, tabs, after: Some(30), ..PPr::default() }, content)
 }
 
+/// The dots of a list's row, and the page after them.
+fn page_after_tab(page: &str) -> String {
+    RPr::default().raw("<w:tab/>") + &RPr::default().text(page)
+}
+
 /// A line's note beside it in a summary.
 fn quiet_note(note: &str) -> String {
     RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() }.text(&format!("  {}", djot::plain(note)))
-}
-
-/// ✓ / ✗ after a check, coloured as on the page.
-fn badge(pass: bool, words: bool, lang: Option<&str>) -> String {
-    let rpr = RPr {
-        bold: true,
-        size: Some(if words { 17 } else { 15 }),
-        color: Some(if pass { PASS_COLOR } else { FAIL_COLOR }.into()),
-        ..RPr::default()
-    };
-    let text = match (pass, words) {
-        (true, _) => "\u{2003}✓".to_string(),
-        (false, true) => format!("\u{2003}✗ {}", doc_word(lang, "fails")),
-        (false, false) => "\u{2003}✗".to_string(),
-    };
-    rpr.text(&text)
 }
 
 /// How much of its limit a check uses, as the page shows it (`utilisationText` in `checks.ts`):

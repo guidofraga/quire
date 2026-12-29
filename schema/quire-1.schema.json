@@ -110,8 +110,17 @@
             "utilisation": {
               "type": "boolean",
               "description": "Design checks show how much of their limit they use (87%), in the document, the summary of checks and exports."
+            },
+            "marks": {
+              "type": "boolean",
+              "description": "false: checks don't show ✓ or ✗ beside them (the summary of checks has its own `marks`)."
             }
           }
+        },
+        "words": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "The document's own words for what it prints by itself (\"All {n} checks pass\"), by name; an empty one prints nothing, and one left out follows the language."
         }
       }
     },
@@ -561,7 +570,10 @@
           "then": {
             "properties": {
               "of": { "enum": ["headings", "figures", "tables", "checks", "inputs", "revisions"] },
-              "title": { "$ref": "#/$defs/localized" }
+              "title": { "$ref": "#/$defs/localized" },
+              "pages": { "type": "boolean", "description": "false: without page numbers" },
+              "total": { "type": "boolean", "description": "Summary of checks; false: without \"All 8 checks pass\"" },
+              "marks": { "type": "boolean", "description": "Summary of checks; false: without ✓ and ✗" }
             }
           }
         },
