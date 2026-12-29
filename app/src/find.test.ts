@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { findOpen, hits, query, replaceHits, replacement, setFindOpen, setQuery, setReplacement } from "./find";
+import {
+  findOpen,
+  hits,
+  query,
+  replaceHits,
+  replacement,
+  setFindOpen,
+  setQuery,
+  setReplacement,
+  setReplaceOpen,
+} from "./find";
 import { loadDoc, setState, state, undo } from "./store";
 import type { RegionView } from "./types";
 
@@ -32,7 +42,14 @@ describe("find and replace across region kinds", () => {
       null,
     );
     setFindOpen(true);
+    // looking for it, `l` in "Half" is as good as `L`; replacing, it isn't
     setQuery("L");
+    expect(hits()).toEqual([
+      { id: "m1", count: 1 },
+      { id: "s1", count: 4 },
+      { id: "t1", count: 4 },
+    ]);
+    setReplaceOpen(true);
     setReplacement("span");
     expect(hits()).toEqual([
       { id: "m1", count: 1 },
@@ -54,6 +71,7 @@ describe("find and replace across region kinds", () => {
     expect(state.doc.regions[1].find).toBe("L := find(L)");
     expect(state.doc.regions[2].rows?.[0]).toEqual(["Span L", "=L*2"]);
     setFindOpen(false);
+    setReplaceOpen(false);
     setQuery("");
     setReplacement("");
     expect(findOpen()).toBe(false);

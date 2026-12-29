@@ -1,7 +1,7 @@
 // Insert ▸ Result of a Variable…: a result field (`{= M}`) in text or a table cell, showing the
 // value the variable has at the end of the document, optionally in a unit of your choice.
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import { useModal } from "./a11y";
+import { pointerMoved, useModal } from "./a11y";
 import { t } from "./i18n";
 import { focusedTextField } from "./fieldKeys";
 import { resultField } from "./fields";
@@ -151,7 +151,7 @@ function Dialog() {
                 data-i={i()}
                 role="option"
                 aria-selected={i() === active()}
-                onPointerMove={() => setActive(i())}
+                onPointerMove={() => pointerMoved() && setActive(i())}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => choose(i())}
               >

@@ -82,6 +82,17 @@ The system's font (`--font-ui`), in five sizes. The sizes and the 16 px line are
 - Text reaches **4.5:1**; the edge of a control and an icon that means something reach **3:1**.
 - Colour never says anything alone: a failing check has ✗ and a word, the current category is bold as well as blue.
 - The accent means "this one" or "do this". It is not decoration.
+- **The row Enter would take** has a neutral ground (`--row-active`) in every menu, list and picker, and keeps the colours of what is in it: a unit stays blue, a variable its colour. Forced colours and Increase Contrast give the row an edge as well.
+
+**Three grounds**, from the back to the front, and no more:
+
+| Token | Use |
+|---|---|
+| `--chrome` | The window: toolbar, panels, the categories of a dialog |
+| `--raised` | What floats over it: menus, popovers, the format bar, dialogs. Always opaque: words behind a menu are noise |
+| `--field` | Where one types |
+
+What floats has one of three shadows: `--shadow-bar` for what stays over the page while one works, `--shadow-menu` for what a click opens, `--shadow-dialog` for what waits for an answer. A shadow says how far from the page something is; it isn't there to be seen.
 
 ## 6. Layout
 
@@ -121,6 +132,14 @@ Errors and failing checks never leave the toolbar, and the document's name is cu
 **Dialogs move.** A dialog is dragged by its header, to see the page behind it, and a double-click there puts it back (`movable` in `a11y.ts`, which `useModal` gives to every dialog). Its header can't leave the window. The palette and the pickers, which are a search field, stay where they are.
 
 **Menus.** Groups of related commands, separated, the most used first. A menu longer than about fifteen rows gets a submenu for its most specialised group. A menu opens one submenu deep, no more. All the items of a group have an icon, or none; a ✓ and an icon share one column, so the labels line up. A command that asks for more ends in "…". Shortcuts are written once, as on a Mac (`"⌥⌘T"`), and `shortcutLabel` says them for the keyboard in use.
+
+**The pointer chooses only when the hand moves it.** A list that opens or scrolls under a resting mouse doesn't take the row there: Enter would put in something nobody pointed at. A row follows `onPointerMove` together with `pointerMoved()` (`a11y.ts`), never `onMouseEnter`.
+
+**What one opens for editing stays where it is.** Marks and tools that editing adds hang outside: a table's bar, column letters and row numbers are around it, and its cells don't move.
+
+**Colours to choose from** are round dots, everywhere; the one in use has a ring of the accent.
+
+**The format bar** is one surface: its buttons and lists have no boxes of their own, and a short line stands between groups.
 
 **The right-click menu** follows the same rules, and what it inserts comes from the same list as the toolbar's Insert menu (`insertItems` in `actions.ts`), so that one can't change without the other.
 

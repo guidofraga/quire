@@ -3,7 +3,7 @@
 // table's own list then opens to pick one. Esc at any point goes back to the line as it was typed.
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { announce } from "./a11y";
+import { announce, pointerMoved } from "./a11y";
 import { openChoice, setFresh, setSourceChanger } from "./Choice";
 import { evaluationOrder } from "./evalKey";
 import { fold } from "./fold";
@@ -337,7 +337,7 @@ function Panel(props: { m: Making }) {
       classList={{ on: active() === i }}
       role="option"
       aria-selected={active() === i}
-      onPointerMove={() => setActive(i)}
+      onPointerMove={() => pointerMoved() && setActive(i)}
       onClick={run}
     >
       <span class="choice-source-name">{key}</span>

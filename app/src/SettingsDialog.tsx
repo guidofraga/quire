@@ -79,7 +79,7 @@ function Dialog() {
     {
       id: "appearance",
       title: () => t("settings.appearance"),
-      icon: "guides",
+      icon: "theme",
       body: () => (
         <>
           <Field label={t("settings.theme")}>
@@ -116,7 +116,7 @@ function Dialog() {
     {
       id: "editing",
       title: () => t("settings.editing"),
-      icon: "format",
+      icon: "edit",
       body: () => (
         <>
           <Check checked={prefs.latex} label={t("settings.latex")} onChange={toggle("latex")} />

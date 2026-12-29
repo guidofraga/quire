@@ -73,6 +73,7 @@ import { type Key, t } from "./i18n";
 import { prettyValue } from "./math";
 import type { Control, Region } from "./types";
 import { Check, Field, Select } from "./controls";
+import { Icon } from "./icons";
 import { listTitle, OWN_WORDS } from "./labels";
 import { WordFields } from "./WordFields";
 import { bodySize, type FontPreset, PRESETS, type PresetInfo, presetOf, SERIF_FONT } from "./typography";
@@ -947,10 +948,8 @@ function PositionFields(props: { r: Region }) {
           aria-controls="insp-position"
           onClick={() => setPositionOpen(!positionOpen())}
         >
-          <span class="insp-chevron" aria-hidden="true">
-            {positionOpen() ? "\u25BE" : "\u25B8"}
-          </span>
           {t("inspector.position")}
+          <Icon name={positionOpen() ? "chevronDown" : "chevronRight"} size={14} class="insp-chevron" />
         </button>
       </h3>
       <Show when={positionOpen()}>
@@ -1060,11 +1059,15 @@ function DocumentSummary(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
         <DecimalsField />
       </Section>
       <div class="insp-setup">
-        <button class="insp-link" onClick={openDocumentSettings}>
+        <button class="insp-go" onClick={openDocumentSettings}>
+          <Icon name="doc" />
           {t("setup.documentTitle")}…
+          <Icon name="chevronRight" size={14} />
         </button>
-        <button class="insp-link" onClick={openPageSetup}>
+        <button class="insp-go" onClick={openPageSetup}>
+          <Icon name="page" />
           {t("setup.pageTitle")}…
+          <Icon name="chevronRight" size={14} />
         </button>
       </div>
       <p class="insp-empty">{t("inspector.selectRegion")}</p>

@@ -44,6 +44,8 @@ const PATHS = {
   list: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01",
   comment: "M2.5 3h11v7.5H8l-3 3v-3H2.5zM5.2 6h5.6M5.2 8h3.6",
   check: "M3 8.5l3 3 7-7",
+  /** Light and dark: a disc, half of it shaded. */
+  theme: "M8 2.2a5.8 5.8 0 1 0 0 11.6a5.8 5.8 0 1 0 0-11.6zM8 2.2v11.6M10 3.4v9.2M12 4.8v6.4",
   guides: "M2 5.5h12M2 10.5h12M5.5 2v12M10.5 2v12",
   sidebar: "M2.5 3h11v10h-11zM6 3v10",
   inspector: "M2.5 3h11v10h-11zM10 3v10",

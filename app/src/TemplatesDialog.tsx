@@ -113,13 +113,15 @@ function Chooser(props: Props & { close: () => void }) {
             <div class="template-grid">
               <Show when={c === "study"}>
                 <button
-                  class="template-card with-thumb"
+                  class="template-card"
                   onClick={() => {
                     props.close();
                     props.onBlank();
                   }}
                 >
-                  <span class="welcome-thumb blank" aria-hidden="true" />
+                  <span class="template-stage" aria-hidden="true">
+                    <span class="welcome-thumb blank" />
+                  </span>
                   <span class="template-text">
                     <span class="template-name">{tr("templates.blank")}</span>
                     <span class="template-desc">{tr("templates.blankDesc")}</span>
@@ -128,8 +130,10 @@ function Chooser(props: Props & { close: () => void }) {
               </Show>
               <For each={section(c)}>
                 {(t) => (
-                  <button class="template-card with-thumb" onClick={() => void open(t)} disabled={busy()}>
-                    <TemplateThumb t={t} width={56} />
+                  <button class="template-card" onClick={() => void open(t)} disabled={busy()}>
+                    <span class="template-stage">
+                      <TemplateThumb t={t} width={112} />
+                    </span>
                     <span class="template-text">
                       <span class="template-name">{templateName(t)}</span>
                       <span class="template-desc">{templateDescription(t)}</span>
@@ -165,8 +169,10 @@ function Chooser(props: Props & { close: () => void }) {
             <For each={group(false)}>
               {(t) => (
                 <div class="template-card mine">
-                  <button class="template-open with-thumb" onClick={() => void open(t)} disabled={busy()}>
-                    <TemplateThumb t={t} width={56} />
+                  <button class="template-open" onClick={() => void open(t)} disabled={busy()}>
+                    <span class="template-stage">
+                      <TemplateThumb t={t} width={112} />
+                    </span>
                     <span class="template-text">
                       <span class="template-name">{t.name}</span>
                       <span class="template-desc">{t.description || tr("templates.yourTemplate")}</span>

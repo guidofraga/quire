@@ -131,7 +131,7 @@ function documentPanes(): Pane[] {
     {
       id: "typography",
       title: () => t("inspector.typography"),
-      icon: "text",
+      icon: "format",
       body: () => (
         <>
           <FontPicker
