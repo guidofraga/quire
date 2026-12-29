@@ -22,6 +22,8 @@ const REGION_ORDER: &[&str] = &[
     "collapsed",
     "of",
     "title",
+    "pages",
+    "total",
     "name",
     "expr",
     "guesses",

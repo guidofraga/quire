@@ -6,6 +6,8 @@ import { createEffect, createMemo, createRoot, createSignal, For, Index, on, Sho
 import { type MathLine, MathEditor, mathCaretTo } from "./MathEditor";
 import { MathInPlace } from "./MathInPlace";
 import { prefs } from "./settings";
+import { checkMarks } from "./checks";
+import { docWord } from "./labels";
 import { mathml } from "./math";
 import { nameMarks, solveWords } from "./describe";
 import { spokenMath } from "./speech";
@@ -375,7 +377,7 @@ function Line(props: { r: Region; at: LineRef; text: string }) {
           <span class="sr-only">{words()}</span>
           <MathInPlace r={{ id: line.view, kind: "math", at: [0, 0], expr: line.text }} line={line} said={said} />
         </Show>
-        <Show when={holds() !== undefined}>
+        <Show when={checkMarks() && holds() !== undefined}>
           <span
             class="check-badge solve-check"
             aria-hidden="true"
@@ -499,10 +501,12 @@ export function SolveBody(props: { r: Region }) {
       <Index each={lines(r(), "guesses")}>
         {(text, index) => <Line r={r()} at={{ key: "guesses", index }} text={text()} />}
       </Index>
-      {/* printed: the document's word, as SMath writes it (#11, phase 2); i18n-ignore-next */}
-      <div class="solve-given" aria-hidden="true">
-        Given
-      </div>
+      {/* printed: the document's word, not the interface's (#11, phase 2) */}
+      <Show when={docWord("given")}>
+        <div class="solve-given" aria-hidden="true">
+          {docWord("given")}
+        </div>
+      </Show>
       <Index each={lines(r(), "given")}>
         {(text, index) => <Line r={r()} at={{ key: "given", index }} text={text()} />}
       </Index>

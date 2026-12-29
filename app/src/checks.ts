@@ -48,6 +48,10 @@ export function utilisationText(u: number): string {
 /** How close to its limit: under 90% ok, then near, then over. */
 export const utilisationLevel = (u: number) => (u > 1 ? "over" : u >= 0.9 ? "near" : "ok");
 
+/** Whether checks show ✓ or ✗ beside them: always, unless the document says not to. */
+export const checkMarks = () =>
+  (state.doc.settings as { checks?: { marks?: boolean } } | undefined)?.checks?.marks !== false;
+
 /** A check's utilisation, when the document shows it. */
 export function shownUtilisation(id: string): number | undefined {
   return showsUtilisation() ? state.views[id]?.utilisation : undefined;

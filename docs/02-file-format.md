@@ -93,7 +93,9 @@ A document can also travel in a link: `https://guidofraga.github.io/quire/app/#d
                  "prefer": { "force": "kN", "stress": "MPa", "moment": "kN*m" },
                  "marked": false,       // true: units are always written quoted, a bare name is never a unit (§4.3)
                  "quietNames": ["W"] }, // names whose "read as a unit" note is dismissed (§4.3)
-    "checks":  { "utilisation": true }  // design checks show how much of their limit they use (§6)
+    "checks":  { "utilisation": true,   // design checks show how much of their limit they use (§4.9)
+                 "marks": true },       // false: no ✓ or ✗ beside a check
+    "words":   { "someFailing": "{f} of {n} to review", "fails": "" }  // the document's own printed words (§4.9)
   },
   "units":  { "tf": "1000 'kgf", "crane_load": "1.4 'tonnef" },   // custom unit definitions
   "styles": {
@@ -483,6 +485,10 @@ Reserved in the schema for defining a matrix variable `loads` from a CSV/TSV/JSO
 { "id": "…", "kind": "toc", "at": [0, 54], "of": "headings", "title": "Contents" }
 ```
 `of` is `headings` (table of contents), `figures`, `tables`, `checks` (summary of checks), `inputs` (summary of inputs: every value the document is given, which is a definition by numbers written there, like `L := 6 m`, in a line or in a table's cell, or a choice) or `revisions` (the revisions and signatures of `meta.review`, §3). The entries, numbers and page numbers are computed when the document is drawn and never stored. A heading styled **Title** (`{.title}` before `#`) is neither numbered nor listed.
+
+`title` left out is the language's ("Contents", "Lista de figuras"), and `""` is a list without a title. `"pages": false` leaves out the page numbers, and in a summary of checks `"total": false` leaves out the line that says how many pass.
+
+**Printed words.** What a document prints by itself follows `meta.lang`, and `settings.words` sets it: a word by its name, where `""` prints nothing. In a summary of checks: `allPass` and `someFailing` (`{n}` checks, `{f}` failing), `oneCheckPassing`, and `table` and `row` (`{n}`) for a check in a cell without a name of its own. After the ✗ of a check: `fails`. Above the rest of a table that runs on to another page: `continued`. Above the constraints of a solve block: `given`. In revisions and signatures: `rev`, `date`, `description`, `by`, `noRevisions`, `prepared`, `checked`, `approved`, `unsigned` and `changedSince`, which can be reworded but not emptied: a signature that no longer holds says so. Versions that don't know `words` print the language's.
 
 **Utilisation.** With `settings.checks.utilisation` true, a design check (a math line that is only a comparison) shows how much of its limit it uses after its ✓ or ✗: `a/b` for `a ≤ b` or `a < b`, `b/a` for `a ≥ b` or `a > b`, so 100% is the limit. It is a whole percentage, never 100% for a check under or over its limit, coloured green below 90%, amber from 90% and red over 100%, and the summary of checks shows it too. Checks whose sides aren't two numbers of one kind (a chain like `0 < x < 1`, `==`, a limit of 0, sides of opposite sign) and verdicts in table cells show none. The engine computes it (`utilisation` in a region's result); it is never stored. Readers that don't know the setting ignore it.
 

@@ -336,6 +336,9 @@ export interface Region {
   collapsed?: boolean;
   of?: "headings" | "figures" | "tables" | "checks" | "inputs" | "revisions";
   title?: Localized;
+  /** On a list: `false` prints it without its page numbers, or without its "All 8 checks pass". */
+  pages?: boolean;
+  total?: boolean;
   name?: string;
   expr?: string;
   guesses?: string[];

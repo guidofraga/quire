@@ -2483,6 +2483,11 @@ ms.str {
   transform: translateY(-3px);
 }
 
+/* a list without page numbers has nothing to lead to */
+.contents-dots.bare {
+  border-color: transparent;
+}
+
 .contents-page {
   font-variant-numeric: tabular-nums;
 }
@@ -2490,6 +2495,13 @@ ms.str {
 .contents-empty {
   color: #9aa3af;
   font-style: italic;
+}
+
+/* what an empty list tells who edits; its room stays, so that the pages break as on screen */
+@media print {
+  .contents-empty.hint {
+    visibility: hidden;
+  }
 }
 
 /* ================================================================ typeset documents */
@@ -2665,7 +2677,6 @@ ms.str {
 .insp-hint {
   font-size: var(--text-caption);
   color: var(--muted);
-  opacity: 0.85;
 }
 
 .insp-row {

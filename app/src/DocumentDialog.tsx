@@ -4,7 +4,8 @@ import { covered, useModal } from "./a11y";
 import { addBackground, pickAsset, setDocumentDisplay } from "./actions";
 import { documentDisplay, type ResultDisplay } from "./resultDisplay";
 import { joined } from "./fields";
-import { defaultLabel } from "./labels";
+import { defaultLabel, OWN_WORDS } from "./labels";
+import { WordFields } from "./WordFields";
 import { defaultBodySize, typeset, withTextStyle } from "./typography";
 import { Check, Field, Select } from "./controls";
 import { FontPicker, displayOptions, LANGS, Num, Text } from "./Inspector";
@@ -78,6 +79,13 @@ export function DecimalsField() {
     </Field>
   );
 }
+
+const WORD_GROUP: Record<keyof typeof OWN_WORDS, Key> = {
+  checks: "words.checks",
+  tables: "words.tables",
+  solve: "words.solve",
+  revisions: "words.revisions",
+};
 
 /** What Document settings holds, by category. */
 function documentPanes(): Pane[] {
@@ -197,6 +205,11 @@ function documentPanes(): Pane[] {
             onChange={(on) => set(["settings", "display", "groupDigits"])(on || undefined)}
           />
           <Check
+            checked={checks().marks !== false}
+            label={t("inspector.checkMarks")}
+            onChange={(on) => set(["settings", "checks", "marks"])(on ? undefined : false)}
+          />
+          <Check
             checked={!!checks().utilisation}
             label={t("inspector.showUtilisation")}
             onChange={(on) => set(["settings", "checks", "utilisation"])(on || undefined)}
@@ -244,6 +257,24 @@ function documentPanes(): Pane[] {
               onCommit={(v) => set(["styles", "numbering", "sections"])(v || undefined)}
             />
           </Field>
+        </>
+      ),
+    },
+    {
+      id: "words",
+      title: () => t("words.title"),
+      icon: "text",
+      body: () => (
+        <>
+          <p class="insp-hint">{t("words.about")}</p>
+          <For each={Object.entries(OWN_WORDS) as [keyof typeof OWN_WORDS, (typeof OWN_WORDS)["checks"]][]}>
+            {([group, words]) => (
+              <>
+                <h3 class="insp-subtitle">{t(WORD_GROUP[group])}</h3>
+                <WordFields words={words} />
+              </>
+            )}
+          </For>
         </>
       ),
     },
