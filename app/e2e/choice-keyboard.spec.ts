@@ -69,6 +69,9 @@ test("options typed there, a decimal comma and words among them", async ({ page 
   await open(page, []);
   await page.keyboard.type("d:=\\choice ");
   await expect(panel(page)).toBeVisible();
+  // not finished yet, and so not counted as an error once it has been worked out
+  await page.waitForTimeout(600);
+  await expect(page.locator("button.errors")).toHaveCount(0);
   await page.keyboard.press("Enter");
   await expect(panel(page).getByRole("alert")).toBeVisible();
   await page.keyboard.type("12,5 mm; 16 mm");

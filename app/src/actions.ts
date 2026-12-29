@@ -14,7 +14,7 @@ import { looksLikeProse } from "./MathEditor";
 import { setPasteBelowHandler } from "./pasteBelow";
 import { selectInView, viewportTopLeft } from "./Canvas";
 import { askRename, renamable } from "./rename";
-import { captionLabel } from "./labels";
+import { captionLabel, docWord } from "./labels";
 import { type Key, t } from "./i18n";
 import { fillRefs } from "./xref";
 import {
@@ -1057,7 +1057,9 @@ export function installContextMenus(run: (command: string) => void) {
             // r is live: read whether it had a caption before changing it
             const adding = !r.caption;
             updateRegion(id, {
-              caption: adding ? { text: "Caption", position: r.kind === "table" ? "above" : "below" } : undefined,
+              caption: adding
+                ? { text: docWord("newCaption"), position: r.kind === "table" ? "above" : "below" }
+                : undefined,
             });
             // a new caption opens for typing
             if (adding) setCaptionToEdit(id);

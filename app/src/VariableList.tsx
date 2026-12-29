@@ -13,7 +13,7 @@ import { mathml, nameHtml, prettyValue, valueHtml } from "./math";
 import type { Refused } from "./setting";
 import { spokenExpr, spokenName } from "./speech";
 import { PanelSearch } from "./Panel";
-import { commitEditing, documentShown, holdField, loadCount, revealRegion, state } from "./store";
+import { commitEditing, documentShown, flashWarning, holdField, loadCount, revealRegion, state } from "./store";
 import { changeValue, fieldOf, matches, noteText, type Variable, variables, withoutOldUnit } from "./variables";
 
 /** With fewer than this a search would only be in the way. */
@@ -305,8 +305,9 @@ function ValueInput(props: { id: string; name: string; onDone: (to?: 1 | -1) => 
   const [refused, setRefused] = createSignal<Refused | null>(null);
   let input!: HTMLInputElement;
   let open = true;
-  /** Put in what was typed; false when it can't be, and is said. */
-  const put = (say: boolean): boolean => {
+  /** Put in what was typed; false when it can't be. What is wrong is said beside the field, or in a
+   *  notice when the field is on its way out. */
+  const put = (leaving = false): boolean => {
     // the same line in another document (a copied note) is not the one that was typed in
     if (!open || load !== loadCount() || input.value === start.shown) return true;
     const why = changeValue(props.id, input.value);
@@ -314,7 +315,9 @@ function ValueInput(props: { id: string; name: string; onDone: (to?: 1 | -1) => 
       announce(`${props.name}: ${input.value}`);
       return true;
     }
-    if (say) {
+    if (leaving) {
+      flashWarning(t("variables.notTaken", { name: props.name, typed: input.value.trim(), why: refusal(why) }));
+    } else {
       setRefused(why);
       announce(refusal(why));
     }
@@ -324,10 +327,10 @@ function ValueInput(props: { id: string; name: string; onDone: (to?: 1 | -1) => 
     open = false;
     props.onDone(to);
   };
-  // Save, Export and Print take what is typed so far, and leave the field open
+  // Save, Export and Print take what is typed so far; what can't go in stays in the field, with the reason
   onCleanup(
     holdField(() => {
-      if (put(false) && open) {
+      if (put() && open) {
         open = false;
         queueMicrotask(() => typing() === props.id && setTyping(null));
       }
@@ -361,7 +364,7 @@ function ValueInput(props: { id: string; name: string; onDone: (to?: 1 | -1) => 
         onBlur={() => {
           // the window lost the focus, not the field
           if (!open || !document.hasFocus()) return;
-          put(false);
+          put(true);
           open = false;
           if (typing() === props.id) setTyping(null);
         }}
@@ -372,10 +375,10 @@ function ValueInput(props: { id: string; name: string; onDone: (to?: 1 | -1) => 
           if (e.isComposing) return;
           if (e.key === "Enter") {
             e.preventDefault();
-            if (put(true)) finish();
+            if (put()) finish();
           } else if (e.key === "Tab") {
             e.preventDefault();
-            if (put(true)) finish(e.shiftKey ? -1 : 1);
+            if (put()) finish(e.shiftKey ? -1 : 1);
           } else if (e.key === "Escape") {
             e.preventDefault();
             finish();

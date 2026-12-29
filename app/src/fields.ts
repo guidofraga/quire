@@ -1,6 +1,7 @@
 // The fields of a header or footer (`{page}`, `{date}`, `{title}` …) worked out for a page, and
 // the same fields filled in where text is shown: in text regions and table cells. Also result
 // fields (`{= M}`), the value a variable has at the end of the document, worked out by the engine.
+import { t } from "./i18n";
 import { esc, nameHtml, valueHtml } from "./math";
 import { type FieldContext, fillFields } from "./pages";
 import { spokenExpr } from "./speech";
@@ -116,7 +117,7 @@ export function resultFieldHtml(id: string, src: string): string {
   // before the first report, nothing; an error is marked in the text, never thrown
   if (!v) return `<span class="qfield" data-field="${esc(id)}" data-src="${esc(src)}"></span>`;
   const name = fieldName(src);
-  const message = engineText(v.error) ?? "no value";
+  const message = engineText(v.error) ?? t("region.noValue");
   // `M_Ed` typed in text is drawn as the subscripted name it stands for, as the math draws it
   const shown = /^[\p{L}][\p{L}\p{N}_.′″‴]*$/u.test(name) ? nameHtml(name.replace("_", "."), "variable") : esc(src);
   return `<span class="qfield field-error" data-field="${esc(id)}" data-src="${esc(src)}" title="${esc(message)}" role="img" aria-label="${esc(`${name || src}: ${message}`)}">${shown}</span>`;

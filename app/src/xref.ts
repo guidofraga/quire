@@ -2,7 +2,7 @@
 // the document changes. In text they are empty links to a region, `[](#ref:<id>)`, with
 // an optional style class: `{.num}` (2.1), `{.page}` (page 4) or `{.title}` (its caption).
 import { t } from "./i18n";
-import { refLabel } from "./labels";
+import { docWord, refLabel } from "./labels";
 import { layout, localized, state, type Placed } from "./store";
 
 export type RefStyle = "" | "num" | "page" | "title";
@@ -90,7 +90,7 @@ export function fillRefs(el: HTMLElement) {
     a.classList.add("xref");
     a.classList.toggle("xref-missing", text === null);
     a.dataset.ref = id;
-    a.textContent = text ?? "missing reference";
+    a.textContent = text ?? docWord("missingRef");
     a.title = text === null ? t("ref.deleted") : t("ref.goThere");
   }
 }

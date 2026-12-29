@@ -75,6 +75,8 @@ export function trackOf(c: Control): Track | null {
   const { min, max } = c;
   if (min === undefined || max === undefined || !(max > min)) return null;
   const step = c.step !== undefined && c.step > 0 ? c.step : niceStep(max - min);
+  // steps too small to be written would all be the same value
+  if (decimalsOf(step) > 15) return null;
   const count = Math.ceil((max - min) / step - 1e-9);
   return count >= 1 && count <= MAX_STEPS ? { min, max, step, count } : null;
 }
@@ -129,7 +131,7 @@ const niceStep = (span: number) => niceUp(span / 100);
 /** Limits to begin with, round and wide enough to move either way from the value there is. */
 export function firstLimits(s: Setting): Control {
   const size = Math.abs(s.number);
-  const max = size > 0 ? niceUp(size * 1.5) : 10;
+  const max = size > 0 ? Math.min(niceUp(size * 1.5), Number.MAX_VALUE) : 10;
   let step = niceUp(max / 20);
   // the value there is stays one of the steps
   const own = decimalsOf(s.number);

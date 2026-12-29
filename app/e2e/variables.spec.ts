@@ -137,6 +137,20 @@ test("saving takes what is being typed", async ({ page }) => {
   await expect.poll(() => documentJson(join(dir, "beam.quire"))).toContain("L := 9 m");
 });
 
+test("a value that can't go in is told, on leaving its field and on saving", async ({ page }) => {
+  await openList(page);
+  await value(page, "l").click();
+  await field(page).fill("1,234");
+  await page.keyboard.press("Meta+s");
+  // it stays in the field, with the reason under it
+  await expect(field(page)).toHaveValue("1,234");
+  await expect(nav(page)).toContainText("Write one number, such as 6.5");
+  await row(page, "k").click();
+  await expect(field(page)).toHaveCount(0);
+  await expect(page.locator("body")).toContainText("“1,234” did not go in");
+  await expect(value(page, "l")).toContainText("6");
+});
+
 test("a long list has a search, by name or note", async ({ page }) => {
   const many = Array.from({ length: 12 }, (_, i) => math(`v${i}`, 400 + i * 30, `v.${i} := ${i} m`, { note: `n${i}` }));
   await openList(page, write("long.quire", [...REGIONS, ...many]));

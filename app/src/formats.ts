@@ -47,7 +47,9 @@ export function lookOf(formats: Formats | undefined, r: number, c: number): Cell
 
 /** The formats in reading order, without the empty ones; undefined when none is left. */
 export function tidy(formats: Formats): Formats | undefined {
-  const kept = Object.entries(formats).filter(([, f]) => Object.values(f).some((v) => v !== undefined && v !== false));
+  const kept = Object.entries(formats).filter(([, f]) =>
+    Object.values(f ?? {}).some((v) => v !== undefined && v !== false),
+  );
   // a name this version can't read goes last, as it came
   const order = ([name]: [string, CellFormat]) => at(name) ?? [Infinity, Infinity];
   kept.sort((a, b) => {

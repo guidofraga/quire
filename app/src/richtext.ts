@@ -20,6 +20,7 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { AllSelection, type Command, EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { EditorView, type NodeView } from "prosemirror-view";
 import { createEffect, createRoot, createSignal } from "solid-js";
+import { docWord } from "./labels";
 import { type RefStyle, refStyleOf, refText } from "./xref";
 import { prefs } from "./settings";
 import { escapeText, LINE, literalStart } from "./djotText";
@@ -905,7 +906,7 @@ class RefChip implements NodeView {
     this.dispose = createRoot((dispose) => {
       createEffect(() => {
         const text = refText(id, style);
-        this.dom.textContent = text ?? "missing reference";
+        this.dom.textContent = text ?? docWord("missingRef");
         this.dom.classList.toggle("missing", text === null);
       });
       return dispose;

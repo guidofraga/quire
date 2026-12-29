@@ -8,11 +8,13 @@ import {
   isCustom,
   keysOf,
   menuKeys,
+  pressedCommand,
   removeKeys,
   resetKeys,
   runs,
   withKeys,
 } from "./hotkeys";
+import { prefs, setPref } from "./settings";
 import { defaultKeys, fixedUse } from "./shortcuts";
 
 afterEach(() => void resetKeys());
@@ -32,6 +34,15 @@ describe("shortcuts in use", () => {
     addKeys("insert_plot", "⌘J");
     removeKeys("insert_plot", "⌘J");
     expect(isCustom("insert_plot")).toBe(false);
+  });
+
+  it("leave alone those of a command this version hasn't, and keep them for one that has", () => {
+    setPref("keys", { from_another_version: ["⌘S"] });
+    expect(runs("⌘S")).toBe("save");
+    const press = { key: "s", metaKey: isMac, ctrlKey: !isMac, altKey: false, shiftKey: false };
+    expect(pressedCommand(press as KeyboardEvent)).toBe("save");
+    addKeys("insert_plot", "⌘J");
+    expect(prefs.keys.from_another_version).toEqual(["⌘S"]);
   });
 
   it("of two commands run and are shown on one, and are back when it lets them go", () => {

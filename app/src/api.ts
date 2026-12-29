@@ -2,6 +2,7 @@
 // in the web version, `quire serve` over /api in a browser while developing.
 import { callEngine, warmEngine } from "./engine";
 import { t } from "./i18n";
+import { describeError } from "./warnings";
 import type { DocxOptions } from "./docx";
 import type { PdfInfo } from "./export";
 import type { CellFormat, Completion, Doc, Library, Rename, Report, UnitChoice } from "./types";
@@ -14,15 +15,20 @@ export const isWeb = !isTauri && import.meta.env.VITE_QUIRE_WEB === "1";
 // the engine's download starts with the page, beside the app's own code
 if (isWeb) warmEngine();
 
+/** Sends `cmd` to the backend; what it says went wrong comes in the interface's language. */
 async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  try {
+    return await send<T>(cmd, args);
+  } catch (e) {
+    throw new Error(describeError(String((e as Error)?.message ?? e)));
+  }
+}
+
+async function send<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   if (isWeb) return callEngine<T>(cmd, args);
   if (isTauri) {
     const { invoke } = await import("@tauri-apps/api/core");
-    try {
-      return await invoke<T>(cmd, args);
-    } catch (e) {
-      throw new Error(String(e));
-    }
+    return invoke<T>(cmd, args);
   }
   const res = await fetch(`/api/${cmd}`, {
     method: "POST",
@@ -166,6 +172,8 @@ export interface SheetTable {
   header: boolean;
   /** Formulas that came in as the value Excel had calculated. */
   asValues: number;
+  /** Formulas that give an error in the table and have no value in the file to take their place. */
+  inError: number;
   /** The rows and columns of the sheet, when some were left out. */
   cutFrom?: [number, number];
 }
@@ -288,6 +296,27 @@ export async function confirmRestore(name: string): Promise<boolean> {
   return window.confirm(msg);
 }
 
+/**
+ * Before another document takes the place of one with unsaved changes, or the window closes: whether
+ * to go on. The desktop app offers to save them first, with `save`; when that doesn't save (its
+ * dialog was cancelled, or the disk is full) the document stays.
+ */
+export async function leaveUnsaved(isDirty: () => boolean, save: () => Promise<unknown>): Promise<boolean> {
+  if (!isTauri) return confirmDiscard();
+  const { message } = await import("@tauri-apps/plugin-dialog");
+  const [yes, no] = [t("native.save"), t("app.dontSave")];
+  const answer = await message(t("app.unsavedMessage"), {
+    title: "Quire", // i18n-ignore
+    kind: "warning",
+    buttons: { yes, no, cancel: t("app.cancel") },
+  });
+  if (answer === yes) {
+    await save();
+    return !isDirty();
+  }
+  return answer === no;
+}
+
 export async function confirmDiscard(): Promise<boolean> {
   const msg = t("app.discardMessage");
   if (isTauri) {
@@ -339,7 +368,8 @@ export async function setWindowTitle(title: string) {
 
 export async function guardClose(
   isDirty: () => boolean,
-  onDiscard: () => Promise<unknown>,
+  mayLeave: () => Promise<boolean>,
+  onLeave: () => Promise<unknown>,
   beforeClose?: () => Promise<unknown>,
 ) {
   if (!isTauri) {
@@ -353,7 +383,7 @@ export async function guardClose(
     // a note in a notebook is written before the window goes
     await beforeClose?.().catch(() => {});
     if (!isDirty()) return;
-    if (await confirmDiscard()) await onDiscard().catch(() => {});
+    if (await mayLeave()) await onLeave().catch(() => {});
     else e.preventDefault();
   });
 }

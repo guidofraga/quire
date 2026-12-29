@@ -31,6 +31,7 @@ import {
   writeChoice,
 } from "./cells";
 import { type CellDraft, cellEditor } from "./cellEditor";
+import { asText, decimalComma, withDecimalComma } from "./csv";
 import { completionKey, hideCompletions, type Item, openList, pickFirst, showCompletions } from "./Completion";
 import { readDate, typedDate } from "./dates";
 import { functionsFor, nameTyped, refGoesAt, withClosed, withOwnNames } from "./sheetFunctions";
@@ -1168,6 +1169,8 @@ interface CellsClip {
   r: number;
   c: number;
   text: string;
+  /** What other programs get: the values, as the page shows them. */
+  shown: string;
   /** A cut moves its cells: their references stay as they are. */
   cut: boolean;
   /** How the cells look, row by row. */
@@ -1176,8 +1179,10 @@ interface CellsClip {
   merged?: Range[];
 }
 
+/** A text Excel would run as a formula is marked as one, as Excel's own HTML does: Word shows it as it is. */
+const htmlCell = (v: string) => `<td${asText(v) === v ? "" : ` style="mso-number-format:'\\@'"`}>${escapeHtml(v)}</td>`;
 const htmlTable = (block: string[][]) =>
-  `<table>${block.map((row) => `<tr>${row.map((v) => `<td>${escapeHtml(v)}</td>`).join("")}</tr>`).join("")}</table>`;
+  `<table>${block.map((row) => `<tr>${row.map(htmlCell).join("")}</tr>`).join("")}</table>`;
 
 function copyCells(e: ClipboardEvent, cut: boolean) {
   const t = editingTable();
@@ -1186,17 +1191,23 @@ function copyCells(e: ClipboardEvent, cut: boolean) {
   const rows = rowsOf(t);
   const raw: string[][] = [];
   for (let r = r0; r <= r1; r++) raw.push(Array.from({ length: c1 - c0 + 1 }, (_, j) => rows[r]?.[c0 + j] ?? ""));
-  const text = raw.map((line) => line.map(tsvCell).join("\t")).join("\n");
+  const tsv = (block: string[][]) => block.map((line) => line.map(tsvCell).join("\t")).join("\n");
+  const text = tsv(raw);
+  // a formula names cells by their place, and in another program those are others
+  const values = spreadsheetText(t)
+    .slice(r0, r1 + 1)
+    .map((line) => line.slice(c0, c1 + 1));
+  const shown = tsv(values.map((line) => line.map(asText)));
   const merged = mergesOf(t)
     .filter((m) => m.r0 >= r0 && m.r1 <= r1 && m.c0 >= c0 && m.c1 <= c1)
     .map((m) => ({ r0: m.r0 - r0, r1: m.r1 - r0, c0: m.c0 - c0, c1: m.c1 - c0 }));
   const formats = raw.map((line, i) => line.map((_, j) => formatsOf(t)[cellName(r0 + i, c0 + j)] ?? null));
-  e.clipboardData?.setData("text/plain", text);
+  e.clipboardData?.setData("text/plain", shown);
   // a table for Word and Excel, and the origin for pasting into Quire
-  e.clipboardData?.setData("text/html", htmlTable(raw));
+  e.clipboardData?.setData("text/html", htmlTable(values));
   e.clipboardData?.setData(
     CELLS_TYPE,
-    JSON.stringify({ r: r0, c: c0, text, cut, formats, merged } satisfies CellsClip),
+    JSON.stringify({ r: r0, c: c0, text, shown, cut, formats, merged } satisfies CellsClip),
   );
   e.preventDefault();
   e.stopPropagation();
@@ -1217,11 +1228,6 @@ function pasteCells(e: ClipboardEvent) {
   e.preventDefault();
   e.stopPropagation();
   if (!text && !html) return;
-  const block = (html?.rows ?? parseTsv(text!)).map((row) => [...row]);
-  // Excel says which cells are merged only in its HTML, of the same cells
-  const beside = text && !html ? tableFromHtml(e.clipboardData?.getData("text/html")) : null;
-  const same = beside?.rows.length === block.length && beside.rows[0].length === block[0].length;
-  const { r, c } = sel();
   // copied in Quire: relative references move by the distance the block moved, as a fill does
   let clip: CellsClip | null = null;
   try {
@@ -1229,15 +1235,21 @@ function pasteCells(e: ClipboardEvent) {
   } catch {
     clip = null;
   }
-  if (clip && clip.text === text && !clip.cut) {
-    const [dr, dc] = [r - clip.r, c - clip.c];
+  // `text` was all of it before the values went apart
+  const own = clip && typeof clip.text === "string" && (clip.shown ?? clip.text) === text ? clip : undefined;
+  const block = own ? parseTsv(own.text) : (html?.rows ?? parseTsv(text!)).map((row) => [...row]);
+  // Excel says which cells are merged only in its HTML, of the same cells
+  const beside = text && !html ? tableFromHtml(e.clipboardData?.getData("text/html")) : null;
+  const same = beside?.rows.length === block.length && beside.rows[0].length === block[0].length;
+  const { r, c } = sel();
+  if (own && !own.cut) {
+    const [dr, dc] = [r - own.r, c - own.c];
     if (dr || dc)
       for (const row of block)
         row.forEach((v, j) => {
           if (v.startsWith("=")) row[j] = `=${moveRefs(v.slice(1), dr, dc)}`;
         });
   }
-  const own = clip && clip.text === text ? clip : undefined;
   const looks = own?.formats;
   const merged = own ? (own.merged ?? []) : (html?.merged ?? (same ? beside!.merged : []));
   setCells(t.id, [r, c], block, (reg) => {
@@ -1451,6 +1463,18 @@ export function shownText(r: Region, views = state.views): string[][] {
       return isMarkedUp(parts)
         ? cellPlain(parts, r.id, first[i][j], views, cells?.[i]?.[j]?.check ? cells[i][j].verdict : undefined)
         : cellText(raw, cells?.[i]?.[j]);
+    }),
+  );
+}
+
+/** [`shownText`] as a spreadsheet of the document's language reads it: 1,5 for one and a half in Portuguese. */
+export function spreadsheetText(r: Region): string[][] {
+  const comma = decimalComma(state.doc.meta?.lang);
+  const cells = state.views[r.id]?.cells ?? [];
+  return shownText(r).map((row, i) =>
+    row.map((text, j) => {
+      const result = cells[i]?.[j]?.result;
+      return comma && result && result.t !== "Str" ? withDecimalComma(text) : text;
     }),
   );
 }
