@@ -62,6 +62,8 @@ import { insertPlot3d } from "./Plot3D";
 import { findStep, openFind } from "./find";
 import { applyText, FormatBar, selectedText } from "./FormatBar";
 import { focusVariables } from "./VariableList";
+import { focusList } from "./Outline";
+import { Rail } from "./Rail";
 import { Inspector } from "./Inspector";
 import { takeChangeMessage } from "./changes";
 import { DocumentDialog, openDocumentSettings, openPageSetup, PageSetupDialog } from "./DocumentDialog";
@@ -97,13 +99,16 @@ import {
   newSection,
   recentNotebooks,
   sidebarShown,
-  setList,
-  setNoteListsOpen,
-  setSidebarOpen,
-  toggleSidebar,
+  showPanel,
+  setPaneOpen,
+  setRailOpen,
+  railOpen,
+  panel,
+  type Panel,
 } from "./notebook";
 import {
   focusNotebookSearch,
+  focusNotes,
   guardUnsaved,
   newNotebookDialog,
   NoteTitle,
@@ -983,16 +988,31 @@ const ON_LINE: Record<string, [run: () => void, insert: string]> = {
   field_here: [() => controlHere("field"), "insert_field"],
 };
 
+/** Close the sidebar's panel; the page takes the keyboard if the panel had it. */
+function closePanel() {
+  if (document.activeElement?.closest(".sidebar")) focusCanvas();
+  setPaneOpen(false);
+}
+
+/** A panel's command, as its icon: opens it and goes there, or closes it when it is the one open. */
+function panelCommand(p: Panel, focus: () => void, only: boolean) {
+  if (!only && sidebarShown() && panel() === p) return closePanel();
+  showPanel(p);
+  focus();
+}
+
 function runCommand(id: string) {
   const onLine = ON_LINE[id];
   if (onLine) {
     if (lineOfMath()) return onLine[0]();
     id = onLine[1];
   }
-  if (focusMode() && ENDS_FOCUS.has(id)) {
+  const wasFocused = focusMode() && ENDS_FOCUS.has(id);
+  if (wasFocused) {
     setFocusMode(false);
     // hidden by focus mode, not closed: asked for, it comes back as it was
     if (id === "toggle_sidebar" && sidebarShown()) return;
+    if (id === "toggle_rail" && railOpen()) return;
     if (id === "toggle_inspector" && state.inspector) return;
   }
   if (tableCommand(id)) {
@@ -1112,12 +1132,23 @@ function runCommand(id: string) {
     case "open_notebook":
       return openNotebookDialog();
     case "toggle_sidebar":
-      return toggleSidebar();
+      return sidebarShown() ? closePanel() : setPaneOpen(true);
+    case "toggle_rail":
+      setRailOpen(!railOpen());
+      if (!railOpen()) flash(t("rail.hidden", { command: t("command.toggle_rail"), keys: shortcutLabel("⌘K", isMac) }));
+      return;
+    case "show_notebook":
+      return panelCommand("notebook", focusNotes, wasFocused);
+    case "show_headings":
+    case "show_figures":
+    case "show_checks":
+      return panelCommand(
+        id === "show_headings" ? "headings" : id === "show_figures" ? "figures" : "checks",
+        focusList,
+        wasFocused,
+      );
     case "show_variables":
-      setSidebarOpen(true);
-      if (nb.book) setNoteListsOpen(true);
-      setList("variables");
-      return focusVariables();
+      return panelCommand("variables", focusVariables, wasFocused);
     case "search_notebook":
       return nb.book ? focusNotebookSearch() : openNotebookDialog();
     case "open":
@@ -1224,6 +1255,8 @@ function desktopShortcuts(e: KeyboardEvent) {
   // a header or footer being edited has no undo of its own: runCommand does it
   if (EDITOR_KEYS.has(id) && (state.editing || focusedTextField())) return;
   e.preventDefault();
+  // the page and the editors move with the arrows whatever else is held
+  if (e.key.startsWith("Arrow")) e.stopImmediatePropagation();
   runOnce(id, "page");
 }
 
@@ -1256,11 +1289,14 @@ let ranWhileEditing: KeyboardEvent | null = null;
  * and not the document. Only with the system's own key: Ctrl+E in a field on a Mac is the end of the line.
  */
 function editingShortcuts(e: KeyboardEvent) {
-  if (!state.editing) return;
+  // the page and the editors move with the arrows whatever else is held: a shortcut with one comes first
+  const arrow = e.key.startsWith("Arrow");
+  if (!state.editing && !arrow) return;
   const id = shortcutCommand(e, isMac, false, prefs.keys);
   if (!id || EDITOR_KEYS.has(id) || !((isMac ? e.metaKey : e.ctrlKey) || isCustom(id))) return;
   ranWhileEditing = e;
   e.preventDefault();
+  if (arrow) e.stopImmediatePropagation();
   runCommand(id);
 }
 
@@ -1701,8 +1737,9 @@ export function App() {
           </div>
         </header>
         <div class="workspace">
-          {/* with a notebook the sidebar stays mounted, so hiding and showing it can slide */}
-          <Show when={!phone() && (nb.book || sidebarShown())}>
+          {/* they stay mounted, so hiding and showing them can slide */}
+          <Show when={!phone()}>
+            <Rail run={runCommand} />
             <Sidebar collapsed={!sidebarShown()} />
           </Show>
           <div class="beside-sidebar">

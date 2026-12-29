@@ -9,6 +9,7 @@ import {
   MARK_COMMANDS,
   NEW_DOC,
   NEW_NOTE,
+  OTHER_WORDS,
   TEXT_COMMANDS,
   KEYED_COMMANDS,
   WEB_HIDDEN,
@@ -68,6 +69,7 @@ function items(runCommand: (id: string) => void): Item[] {
     english: DISPLAY_IDS.has(c.id)
       ? render(en.messages["palette.resultDisplay"], { display: render(en.messages[c.label], undefined, "en") }, "en")
       : render(en.messages[c.label], undefined, "en"),
+    also: OTHER_WORDS[c.id] && t(OTHER_WORDS[c.id]),
     hint: keyLabel(c.id),
     group: c.area,
     icon: c.icon,

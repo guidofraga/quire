@@ -236,7 +236,8 @@ body {
   align-items: center;
   gap: var(--space-4);
   height: var(--bar);
-  padding: 0 var(--space-3);
+  /* the first button stands over the icons of the strip under it */
+  padding: 0 var(--space-3) 0 var(--space-2);
   background: var(--chrome);
   border-bottom: 1px solid var(--chrome-border);
 }
@@ -1962,13 +1963,14 @@ ms.str {
 
 .toolbar .icon-btn.on {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ================================================================ focus mode */
 
 /* the page alone (focusMode.ts); what is hidden keeps its state and can't be reached */
 .app.focus-mode .toolbar,
+.app.focus-mode .rail,
 .app.focus-mode .sidebar,
 .app.focus-mode .inspector {
   display: none;
@@ -7456,6 +7458,11 @@ input[type="radio"]:focus-visible,
   --nb-danger: #d93a32;
   --nb-danger-hover: #c2302a;
   --nb-danger-soft: rgba(217, 58, 50, 0.1);
+  --rail: 48px;
+  --rail-ground: #ebedf0;
+  --rail-tip: #1e2026;
+  --fail-soft: rgba(198, 40, 40, 0.07);
+  --fail-soft-hover: rgba(198, 40, 40, 0.13);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -7468,8 +7475,138 @@ input[type="radio"]:focus-visible,
     --nb-danger: #c8372f;
     --nb-danger-hover: #b7312a;
     --nb-danger-soft: rgba(229, 83, 75, 0.16);
+    --rail-tip: #3a3d45;
+    --rail-ground: #242529;
+    --fail-soft: rgba(255, 123, 114, 0.11);
+    --fail-soft-hover: rgba(255, 123, 114, 0.19);
   }
 }
+
+/* ---------------------------------------------------------------- the strip of icons (Rail.tsx) */
+
+/* over the panel, which slides out from under it */
+.rail {
+  position: relative;
+  z-index: 6;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  width: var(--rail);
+  padding: var(--space-2) 0;
+  background: var(--rail-ground);
+  user-select: none;
+  transition:
+    margin-left var(--slow) var(--ease-out),
+    opacity var(--slow) ease,
+    visibility 0s linear 0s;
+}
+
+.rail.collapsed {
+  margin-left: calc(-1 * var(--rail));
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    margin-left var(--slow) var(--ease-out),
+    opacity var(--slow) ease,
+    visibility 0s linear var(--slow);
+}
+
+.rail-btn {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--control-l);
+  height: var(--control-l);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-l);
+  background: transparent;
+  color: var(--muted);
+  touch-action: none;
+  transition:
+    background-color var(--fast) ease,
+    color var(--fast) ease,
+    scale var(--fast) var(--ease-out);
+}
+
+.rail-btn:hover {
+  background: var(--nb-hover);
+  color: var(--chrome-ink);
+}
+
+.rail-btn:active {
+  scale: 0.94;
+}
+
+.rail-btn.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.rail-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.rail-last {
+  margin-top: auto;
+}
+
+/* the one dragged is under the pointer, the others make room for it */
+.rail.dragging .rail-btn {
+  transition: transform var(--slow) var(--ease-out);
+  cursor: grabbing;
+}
+
+.rail.dragging .rail-btn.moving {
+  z-index: 1;
+  background: var(--field);
+  color: var(--chrome-ink);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  transition: none;
+}
+
+.rail-dot {
+  position: absolute;
+  top: var(--space-05);
+  right: var(--space-05);
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--rail-ground);
+  border-radius: var(--radius-full);
+  box-sizing: content-box;
+  background: var(--error);
+}
+
+.rail-tip {
+  position: absolute;
+  left: calc(100% + var(--space-2));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-m);
+  background: var(--rail-tip);
+  color: #fff;
+  font-size: var(--text-small);
+  line-height: var(--line-small);
+  white-space: nowrap;
+  pointer-events: none;
+  translate: 0 -50%;
+  animation: fade-in var(--fast) ease-out;
+}
+
+.rail-tip kbd {
+  font: inherit;
+  opacity: 0.7;
+}
+
+/* ---------------------------------------------------------------- the panel beside it */
 
 .sidebar {
   position: relative;
@@ -7478,7 +7615,6 @@ input[type="radio"]:focus-visible,
   flex-direction: column;
   min-width: 190px;
   max-width: 420px;
-  padding-top: var(--space-2);
   background: var(--sidebar);
   border-right: 1px solid var(--sidebar-border);
   color: var(--chrome-ink);
@@ -7501,15 +7637,112 @@ input[type="radio"]:focus-visible,
   color: var(--chrome-ink);
 }
 
-/* ---------------------------------------------------------------- switcher and search */
+.sb-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 
-.nb-switcher {
+.sb-panel[hidden] {
+  display: none;
+}
+
+/* every panel starts alike: its name, how many it has, and what can be done to it */
+.sb-head {
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: 0 var(--space-2) var(--space-2);
-  padding: var(--space-1) var(--space-2);
+  min-height: 48px;
+  padding: 0 var(--space-2) 0 var(--space-4);
+}
+
+.sb-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: var(--line-body);
+  white-space: nowrap;
+  /* a long name in a narrow panel gives way to the count and the buttons */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-count {
+  flex: none;
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.sb-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-05);
+  margin-left: auto;
+}
+
+/* nothing in it yet: what goes there, and the way to put it there */
+.sb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-10) var(--space-4) var(--space-6);
+  text-align: center;
+  color: var(--muted);
+}
+
+.sb-empty p {
+  max-width: 24em;
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-small);
+  line-height: var(--line-prose);
+  text-wrap: balance;
+}
+
+.sb-empty .btn {
+  color: var(--chrome-ink);
+}
+
+.sb-empty-icon {
+  display: grid;
+  place-items: center;
+  width: var(--space-10);
+  height: var(--space-10);
+  border-radius: var(--radius-xl);
+  background: var(--nb-hover);
+}
+
+.sb-link {
+  height: var(--control-m);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+}
+
+.sb-link:hover {
+  background: var(--nb-hover);
+}
+
+/* ---------------------------------------------------------------- switcher and search */
+
+/* the notebook's name is its panel's title, and opens the others */
+.nb-switcher {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  height: var(--control-m);
+  margin-left: calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-m);
   background: transparent;
@@ -7521,21 +7754,6 @@ input[type="radio"]:focus-visible,
 
 .nb-switcher:hover {
   background: var(--nb-hover);
-}
-
-.nb-book {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-m);
-  background: var(--accent);
-  color: #fff;
-}
-
-.nb-book svg {
-  width: 12px;
-  height: 12px;
 }
 
 .nb-book-name {
@@ -7556,8 +7774,17 @@ input[type="radio"]:focus-visible,
   position: relative;
   display: flex;
   align-items: center;
-  margin: 0 var(--space-3) var(--space-2);
+  margin: 0 var(--space-2) var(--space-2);
   color: var(--muted);
+}
+
+/* under the variables' head the field is already inside the list */
+.vars .nb-search {
+  margin-inline: 0;
+}
+
+.ol-search input {
+  padding-right: var(--space-2);
 }
 
 .nb-search > svg {
@@ -8190,15 +8417,6 @@ body.nb-dragging * {
 
 /* ---------------------------------------------------------------- foot, resize, no notebook */
 
-.sidebar-foot {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-top: 1px solid var(--sidebar-border);
-}
-
 .nb-new {
   flex: 1;
   display: flex;
@@ -8212,6 +8430,23 @@ body.nb-dragging * {
   color: var(--muted);
   font: inherit;
   text-align: left;
+}
+
+.nb-recent-row {
+  width: 100%;
+  color: var(--chrome-ink);
+}
+
+.nb-recent-row svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.nb-recent-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nb-new:hover {
@@ -8230,6 +8465,7 @@ body.nb-dragging * {
 }
 
 .sidebar-resize:hover,
+.sidebar-resize:focus-visible,
 body.resizing-sidebar .sidebar-resize {
   background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px);
 }
@@ -8355,11 +8591,12 @@ body.resizing-sidebar {
   font-weight: 600;
 }
 
-.app.printing .sidebar {
+.app.printing :is(.rail, .sidebar) {
   display: none;
 }
 
 @media print {
+  .rail,
   .sidebar {
     display: none !important;
   }

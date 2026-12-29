@@ -1,6 +1,7 @@
 // A slider or a field on a definition: `L ≔ 6 m ──●──` or `L ≔ [6 m]`. Moving the one or typing
 // in the other rewrites the number of the line, and everything below works itself out again. The
 // rules are in setting.ts; printed, in the PDF and in Word the line is the definition alone.
+import { ownKeys } from "./fieldKeys";
 import { createEffect, createSignal, createUniqueId, onCleanup, Show } from "solid-js";
 import { announce } from "./a11y";
 import { focusCanvas } from "./Canvas";
@@ -223,7 +224,7 @@ export function ValueField(props: { r: Region }) {
             onInput={() => setRefused(null)}
             onBlur={() => commit(false)}
             onKeyDown={(e) => {
-              e.stopPropagation();
+              ownKeys(e);
               if (e.key === "Enter" || e.key === "Tab") {
                 e.preventDefault();
                 commit(true);

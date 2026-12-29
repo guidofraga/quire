@@ -9,6 +9,9 @@ import { audit } from "./axe";
 const outline = (page: Page) => page.getByRole("navigation", { name: "Document outline" });
 const items = (page: Page) => outline(page).getByRole("treeitem");
 
+/** The icon of a list in the strip at the left. */
+const icon = (page: Page, name: RegExp) => page.getByRole("toolbar", { name: "Panels" }).getByRole("button", { name });
+
 async function showSidebar(page: Page) {
   await page.getByRole("button", { name: "Sidebar", exact: true }).click();
   await expect(outline(page)).toBeVisible();
@@ -39,25 +42,21 @@ test("lists the headings of a template, indented by level and numbered", async (
 
 test("figures and tables, and checks with their notes, have their own lists", async ({ page }) => {
   await openBeam(page);
-  await outline(page)
-    .getByRole("tab", { name: /^Figures/ })
-    .click();
+  await icon(page, /^Figures/).click();
   await expect(items(page)).toHaveCount(3);
   await expect(items(page).first()).toHaveAccessibleName(/Table 1 – Loads per metre/);
   await expect(items(page).nth(1)).toHaveAccessibleName(/Figure 1 – Design bending moment/);
 
-  await outline(page)
-    .getByRole("tab", { name: /^Checks/ })
-    .click();
+  await icon(page, /^Checks/).click();
   await expect(items(page)).toHaveCount(8);
   const failing = items(page).filter({ hasText: "total deflection" });
   await expect(failing).toHaveAccessibleName(/^Fails: total deflection/);
-  await expect(failing.locator(".ol-verdict")).toContainText("✗");
+  await expect(failing.locator(".ol-verdict")).toHaveClass(/fail/);
   // the formula is typeset (real subscripts), and read out in words, not as MathML
   await expect(failing.locator(".ol-math math msub").first()).toBeVisible();
   await expect(failing).toHaveAccessibleName(/less than or equal|at most|≤/i);
   await expect(items(page).filter({ hasText: "bending, 6.2.5(1)" })).toHaveAccessibleName(/^Passes: bending/);
-  await expect(items(page).filter({ hasText: "bending, 6.2.5(1)" }).locator(".ol-verdict")).toContainText("✓");
+  await expect(items(page).filter({ hasText: "bending, 6.2.5(1)" }).locator(".ol-verdict")).toHaveClass(/pass/);
 });
 
 test("clicking an entry goes to its region and selects it", async ({ page }) => {
@@ -82,19 +81,17 @@ test("arrow keys move through the entries and Enter goes there", async ({ page }
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page.locator(".region.selected")).toContainText("Data");
-  // the tabs take the arrows too
-  await outline(page)
-    .getByRole("tab", { name: /^Headings/ })
-    .focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(outline(page).getByRole("tab", { name: /^Figures/ })).toHaveAttribute("aria-selected", "true");
+  // so do the icons of the strip
+  await icon(page, /^Headings/).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(icon(page, /^Figures/)).toBeFocused();
 });
 
 test("an empty document says what the outline will hold, and a heading appears as it is written", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /Blank document/ }).click();
   await showSidebar(page);
-  await expect(outline(page)).toContainText("Nothing to list yet");
+  await expect(outline(page)).toContainText("No headings yet");
   await expect(items(page)).toHaveCount(0);
   // another Quire window's copy, pasted: a heading
   const clip = { quire: 1, regions: [{ id: "t1", kind: "text", at: [0, 0], text: "# Loads" }] };
@@ -137,10 +134,12 @@ test("the entry for the part in view is marked, and follows the scroll", async (
   }
 });
 
-test("New Notebook… and Open Notebook… stay in the footer", async ({ page }) => {
+test("the notebook's panel, with none open, offers to make or open one", async ({ page }) => {
   await openBeam(page);
-  await expect(outline(page).getByRole("button", { name: "New Notebook…" })).toBeVisible();
-  await expect(outline(page).getByRole("button", { name: "Open Notebook…" })).toBeVisible();
+  await icon(page, /^Notebook/).click();
+  const panel = page.getByRole("navigation", { name: "Notebook" });
+  await expect(panel.getByRole("button", { name: "New Notebook…" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Open Notebook…" })).toBeVisible();
 });
 
 test("inside a notebook the sidebar is still the notebook's tree", async ({ page }) => {
@@ -160,9 +159,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     await openBeam(page);
     await audit(page, "outline, headings");
-    await outline(page)
-      .getByRole("tab", { name: /^Checks/ })
-      .click();
+    await icon(page, /^Checks/).click();
     await audit(page, "outline, checks");
   });
 }

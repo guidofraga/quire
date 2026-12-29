@@ -351,12 +351,26 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
   it("are read from a press, or refused with the reason", () => {
     expect(chosenKeys(press("j", "KeyJ"), false)).toEqual({ keys: "⌘J" });
     expect(chosenKeys(press("J", "KeyJ", { shiftKey: true, altKey: true }), false)).toEqual({ keys: "⌥⇧⌘J" });
+    const arrow = (mods: Partial<Keys>) => press("ArrowRight", "ArrowRight", { ctrlKey: false, ...mods });
+    expect(chosenKeys(arrow({ metaKey: true, altKey: true }), true)).toEqual({ keys: "⌥⌘→" });
+    expect(chosenKeys(arrow({ ctrlKey: true, altKey: true, shiftKey: true }), false)).toEqual({ keys: "⌥⇧⌘→" });
+    expect(isShortcut("⌥⌘→") && isShortcut("⌥⇧⌘↑")).toBe(true);
+    expect(accelerator("⌥⌘→", true)).toBe("CmdOrCtrl+Alt+ArrowRight");
+    expect(shortcutLabel("⌥⌘→", false)).toBe("Ctrl+Alt+→");
+    // the ones that move or select stay as they are, and say so
+    for (const mods of [{ metaKey: true }, { metaKey: true, shiftKey: true }, { altKey: true }]) {
+      const pressed = chosenKeys(arrow(mods), true) as { keys: string };
+      expect(fixedUse(pressed.keys, true, false)).toBe("keyboard.fixed.arrows");
+      expect(isShortcut(pressed.keys)).toBe(false);
+      expect(searchedKeys(arrow(mods), true)).toBe("");
+    }
+    expect(searchedKeys(arrow({ metaKey: true, altKey: true }), true)).toBe("⌥⌘→");
+    expect(chosenKeys(arrow({}), true)).toEqual({ no: "form" });
     expect(chosenKeys(press("F5", "F5", { ctrlKey: false }), false)).toEqual({ keys: "F5" });
     expect(chosenKeys(press("@", "KeyQ", { altKey: true }), false)).toEqual({ no: "typed" });
     for (const e of [
       press("j", "KeyJ", { ctrlKey: false }),
       press("Enter", "Enter"),
-      press("ArrowUp", "ArrowUp"),
       // a Brazilian keyboard's ; is where a US one has /
       press(";", "Slash"),
       press("ç", "Semicolon"),

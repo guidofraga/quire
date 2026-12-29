@@ -4,7 +4,7 @@
 import { batch, createEffect, createRoot, createSignal, on } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { announce } from "./a11y";
-import { api, DOC_EXT, type Opened } from "./api";
+import { api, DOC_EXT, isWeb, type Opened } from "./api";
 import { moveStamp, reloadFromDisk, reportOpened, saveAsCopy, saveChecked } from "./disk";
 import { commitEditing, flash, loadDoc, markSaved, revealRegion, setState, startOpen, state } from "./store";
 import type { Doc } from "./types";
@@ -198,60 +198,67 @@ export const lastNotebook = () => read<string | null>("quire.notebook.last", nul
 const lastNoteKey = () => `quire.notebook.note:${nb.book?.path}`;
 const expandedKey = (path: string) => `quire.notebook.open:${path}`;
 
-export const [sidebarOpen, setSidebarOpenSignal] = createSignal(read("quire.sidebar.open", true));
-export const [sidebarWidth, setSidebarWidthSignal] = createSignal(read("quire.sidebar.width", 248));
+/** px: as it comes, and how far it can be dragged. */
+export const SIDEBAR_WIDTH = 248;
+export const SIDEBAR_LEAST = 190;
+export const SIDEBAR_MOST = 420;
+export const [sidebarWidth, setSidebarWidthSignal] = createSignal(read("quire.sidebar.width", SIDEBAR_WIDTH));
 
-/** Asked for with no notebook open (⌘\\): it offers to make or open one. */
-const [peek, setPeek] = createSignal(false);
-
-/** Whether the sidebar is on screen: with a notebook unless hidden, without one only when asked for. */
-export const sidebarShown = () => sidebarOpen() && (nb.book !== null || peek());
-
-export function setSidebarOpen(open: boolean) {
-  setSidebarOpenSignal(open);
-  setPeek(open && !nb.book);
-  write("quire.sidebar.open", open);
-}
-
-export function toggleSidebar() {
-  setSidebarOpen(!sidebarShown());
-}
-
-export function setSidebarWidth(px: number) {
-  const w = Math.round(Math.min(420, Math.max(190, px)));
-  setSidebarWidthSignal(w);
-  write("quire.sidebar.width", w);
-}
-
-/** The list of the open document the sidebar shows (Outline.tsx), as last chosen. */
+/** What can stand beside the strip of icons (Rail.tsx): the notebook's notes, or a list of the document. */
 export const LISTS = ["headings", "figures", "checks", "variables"] as const;
 export type List = (typeof LISTS)[number];
-const listRead = read<unknown>("quire.sidebar.list", "headings");
-const [list, setListSignal] = createSignal<List>(LISTS.find((l) => l === listRead) ?? "headings");
-export { list };
-export function setList(l: List) {
-  setListSignal(l);
-  write("quire.sidebar.list", l);
+export const PANELS = ["notebook", ...LISTS] as const;
+export type Panel = (typeof PANELS)[number];
+
+/** Whether the strip of icons is on screen: always, unless someone puts it away. */
+const [railOpen, setRailSignal] = createSignal(read<unknown>("quire.sidebar.strip", true) !== false);
+export { railOpen };
+/**
+ * Whether a panel is open beside it. Until it is chosen: with a notebook, yes, unless the sidebar
+ * was closed in a version that had no strip (`quire.sidebar.open`).
+ */
+const paneRead = read<unknown>("quire.sidebar.pane", null);
+const [pane, setPaneSignal] = createSignal<boolean | null>(
+  typeof paneRead === "boolean" ? paneRead : read<unknown>("quire.sidebar.open", null) === false ? false : null,
+);
+/** Which one. Until it is chosen: the notebook when there is one, else the headings. */
+const panelRead = read<unknown>("quire.sidebar.panel", null);
+const [picked, setPicked] = createSignal<Panel | null>(PANELS.find((p) => p === panelRead) ?? null);
+
+export const panel = (): Panel => {
+  const p = picked() ?? (nb.book ? "notebook" : "headings");
+  return isWeb && p === "notebook" ? "headings" : p;
+};
+
+/** Whether a panel is on screen. */
+export const sidebarShown = () => pane() ?? nb.book !== null;
+
+export function setRailOpen(open: boolean) {
+  setRailSignal(open);
+  write("quire.sidebar.strip", open);
 }
 
-/** In a notebook, the lists of the open note are under the notes: whether they are open, and how tall. */
-const [noteListsOpen, setNoteListsSignal] = createSignal(read<unknown>("quire.sidebar.note", false) === true);
-export { noteListsOpen };
-export function setNoteListsOpen(open: boolean) {
-  setNoteListsSignal(open);
-  write("quire.sidebar.note", open);
+export function setPaneOpen(open: boolean) {
+  setPaneSignal(open);
+  write("quire.sidebar.pane", open);
 }
-export const LISTS_LEAST = 140;
-const heightRead = Number(read<unknown>("quire.sidebar.noteHeight", 300));
-const [noteListsHeight, setNoteListsHeightSignal] = createSignal(
-  Number.isFinite(heightRead) ? Math.max(LISTS_LEAST, heightRead) : 300,
-);
-export { noteListsHeight };
-/** `most`: what the sidebar has room for, with some of the notes still in sight. */
-export function setNoteListsHeight(px: number, most: number) {
-  const h = Math.round(Math.max(LISTS_LEAST, Math.min(px, most)));
-  setNoteListsHeightSignal(h);
-  write("quire.sidebar.noteHeight", h);
+
+/** Open a panel, or put another in the place of the one that is open. */
+export function showPanel(p: Panel) {
+  batch(() => {
+    setPicked(p);
+    write("quire.sidebar.panel", p);
+    setPaneOpen(true);
+  });
+}
+
+/** The list of the document that shows, for the part in view. */
+export const list = (): List => (panel() === "notebook" ? "headings" : (panel() as List));
+
+export function setSidebarWidth(px: number) {
+  const w = Math.round(Math.min(SIDEBAR_MOST, Math.max(SIDEBAR_LEAST, px)));
+  setSidebarWidthSignal(w);
+  write("quire.sidebar.width", w);
 }
 
 export function setExpanded(rel: string, open: boolean) {
@@ -470,7 +477,6 @@ export async function openNotebook(path: string, note?: string | null) {
   });
   rememberNotebook(book.path);
   write("quire.notebook.last", book.path);
-  setSidebarOpen(true);
   const wanted = note ?? read<string | null>(lastNoteKey(), null);
   const first = (wanted && find(wanted)) || notes()[0];
   if (first) await openNote(first.rel);
@@ -482,8 +488,6 @@ export async function closeNotebook() {
   setNb({ book: null, current: null, renaming: null, selected: [], anchor: null, query: "", hits: null, expanded: {} });
   undoMoves.length = 0;
   write("quire.notebook.last", null);
-  // the sidebar stays, offering to open another
-  setPeek(sidebarOpen());
 }
 
 /** Open a note of the notebook; `region` scrolls to and selects that region. */
@@ -694,6 +698,8 @@ export function noteExt(): "quire" | "quirez" {
  *  default right after the open note. */
 export async function newNote(dir?: string, index?: number) {
   if (!nb.book) return;
+  // its name is typed in the notebook's panel
+  if (sidebarShown()) showPanel("notebook");
   // "beside the open note" is worked out when this change has its turn, from the listing as the
   // changes before it left it (a rename just typed)
   let at = dir ?? "";
@@ -712,6 +718,8 @@ export async function newNote(dir?: string, index?: number) {
  *  right after the section the open note is in (or after the note, at the top level). */
 export async function newSection(dir?: string, index?: number) {
   if (!nb.book) return;
+  // its name is typed in the notebook's panel
+  if (sidebarShown()) showPanel("notebook");
   // where it goes is worked out when this change has its turn, as for a new note
   let at = dir ?? "";
   const rel = await run("notebook.couldNot.makeSection", () => {

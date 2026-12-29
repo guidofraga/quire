@@ -1,3 +1,4 @@
+import { ownKeys } from "./fieldKeys";
 import { SHEET_GAP } from "./pages";
 import { ChoiceBody, choiceHtml, openChoice } from "./Choice";
 import { showsField, Slider, ValueField } from "./Control";
@@ -258,7 +259,7 @@ function Caption(props: { p: Placed; hidden?: boolean }) {
             onDblClick={(e) => e.stopPropagation()}
             onInput={(e) => (e.currentTarget.size = Math.max(12, e.currentTarget.value.length + 2))}
             onKeyDown={(e) => {
-              e.stopPropagation();
+              ownKeys(e);
               if (e.key === "Enter") commit(e.currentTarget.value.trim());
               else if (e.key === "Escape") setEditing(false);
             }}

@@ -46,7 +46,7 @@ for (const scheme of ["light", "dark"] as const) {
       // the rest of the window is inert until the welcome screen has gone
       await expect(page.getByRole("dialog", { name: "Welcome to Quire" })).toBeHidden();
       // (the closed inspector stays in the page, inert)
-      await expect(page.locator("[inert]:not(.inspector.collapsed)")).toHaveCount(0);
+      await expect(page.locator("[inert]:not(.inspector.collapsed, .sidebar.collapsed)")).toHaveCount(0);
       await expect(page.locator(".region.plot2d").first()).toBeVisible();
       await expect(page.locator(".region.math .res").first()).toBeVisible();
       await audit(page, "beam, pages");
@@ -97,9 +97,11 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Enter");
     // math typed, then F6 away from it: still selected, so the format bar offers its galleries
     await page.keyboard.type("a:=1");
-    // F6 from the page: the toolbar (its first control is the sidebar button), then the format bar
+    // F6 from the page: the toolbar (its first control is the sidebar button), the strip of icons, the format bar
     await page.keyboard.press("F6");
     await expect(page.getByRole("button", { name: "Sidebar", exact: true })).toBeFocused();
+    await page.keyboard.press("F6");
+    await expect(page.getByRole("toolbar", { name: "Panels" }).getByRole("button", { name: "Headings" })).toBeFocused();
     await page.keyboard.press("F6");
     const symbols = page.getByRole("button", { name: "Symbols" });
     await symbols.focus();

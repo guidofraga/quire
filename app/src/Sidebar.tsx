@@ -1,23 +1,13 @@
 // The notebook sidebar: switch notebooks, search every note, and arrange sections and
 // notes by dragging, as in OneNote, Notion and Obsidian.
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  Match,
-  on,
-  onCleanup,
-  onMount,
-  Show,
-  Switch,
-  untrack,
-} from "solid-js";
+import { ownKeys } from "./fieldKeys";
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
 import { announce } from "./a11y";
 import { api, confirmDiscard, DOC_EXT, isMac, pickNewNotebookPath, pickNotebookFolder } from "./api";
 import { Chevron, Icon } from "./icons";
-import { DocumentLists, DocumentOutline } from "./Outline";
+import { ListPanel } from "./Outline";
+import { PanelEmpty, PanelHead } from "./Panel";
 import { closeMenu, type MenuItems, setMenu } from "./menu";
 import {
   childrenOf,
@@ -30,11 +20,8 @@ import {
   type Hit,
   lastMove,
   moveItems,
-  LISTS_LEAST,
   nb,
   type NbNode,
-  noteListsHeight,
-  noteListsOpen,
   newNote,
   newSection,
   newSectionWith,
@@ -48,11 +35,14 @@ import {
   setExpanded,
   setLastMove,
   setNb,
-  setNoteListsHeight,
-  setNoteListsOpen,
   setQuery,
-  setSidebarOpen,
   setSidebarWidth,
+  showPanel,
+  list,
+  panel,
+  SIDEBAR_LEAST,
+  SIDEBAR_MOST,
+  SIDEBAR_WIDTH,
   setStyle,
   sidebarWidth,
   titleOf,
@@ -66,7 +56,7 @@ import {
 } from "./notebook";
 import { askMove, askTrash, SidebarDialogs } from "./SidebarDialogs";
 import { flash, state } from "./store";
-import { keyLabel, keysOf } from "./hotkeys";
+import { keyLabel, keysOf, withKeys } from "./hotkeys";
 import { type Key, t } from "./i18n";
 
 const mod = isMac ? "⌘" : "Ctrl+";
@@ -108,7 +98,7 @@ export async function guardUnsaved(): Promise<boolean> {
 export async function openNotebookDialog() {
   if (!(await guardUnsaved())) return;
   const path = await pickNotebookFolder();
-  if (path) await openNotebookAt(path);
+  if (path) await openPicked(path);
 }
 
 /** Startup opens the last notebook without asking; a notebook the user picks asks first. */
@@ -122,7 +112,13 @@ export async function openNotebookAt(path: string) {
 }
 
 export async function openRecentNotebook(path: string) {
-  if (await guardUnsaved()) await openNotebookAt(path);
+  if (await guardUnsaved()) await openPicked(path);
+}
+
+/** A notebook the user asked for shows its notes; at startup the sidebar is as it was left. */
+async function openPicked(path: string) {
+  await openNotebookAt(path);
+  if (nb.book) showPanel("notebook");
 }
 
 export async function newNotebookDialog() {
@@ -132,6 +128,7 @@ export async function newNotebookDialog() {
   try {
     await api.notebook("create_notebook", { path, ext: DOC_EXT });
     await openNotebook(path);
+    showPanel("notebook");
   } catch (e) {
     flash(t("sidebar.couldNotMakeNotebook", { error: (e as Error).message }));
   }
@@ -569,12 +566,6 @@ function Glyph(props: { node: NbNode }) {
   );
 }
 
-/** Keys typed in one of the sidebar's fields are the field's; ⌘S, ⌥⌘I and the app's other shortcuts still
- *  reach the window (a new note's name is selected as it is made, so they are often pressed there). */
-function ownKeys(e: KeyboardEvent) {
-  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
-}
-
 /** A click on a row: ⌘/Ctrl adds or removes it, Shift picks the range from the last one,
  *  a plain click picks it alone and opens it (a section opens or closes). */
 function clickRow(e: MouseEvent, node: NbNode) {
@@ -947,87 +938,48 @@ let searchInput: HTMLInputElement | undefined;
 
 /** ⇧⌘F: search every note in the notebook. */
 export function focusNotebookSearch() {
-  setSidebarOpen(true);
-  queueMicrotask(() => {
+  showPanel("notebook");
+  requestAnimationFrame(() => {
     searchInput?.focus();
     searchInput?.select();
   });
 }
 
-/** Room the notes keep above the open note's lists: the notebook's name, the search and some rows. */
-const NOTES_LEAST = 220;
+/** Put the keyboard in the notes: the row it was on, else the first. */
+export function focusNotes() {
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLElement>('.nb-tree [tabindex="0"], .sb-empty button, .nb-search input')?.focus(),
+  );
+}
 
-/**
- * Under the notes, the lists of the open note: its headings, figures, checks and variables. Closed
- * until asked for; the line above it is dragged to share the height.
- */
-function NoteLists() {
-  let part!: HTMLElement;
-  const [room, setRoom] = createSignal(Number.POSITIVE_INFINITY);
-  // a window made shorter takes from this part first, and gives back what it had
-  onMount(() => {
-    const seen = new ResizeObserver(() => setRoom(part.parentElement!.clientHeight - NOTES_LEAST));
-    seen.observe(part.parentElement!);
-    onCleanup(() => seen.disconnect());
-  });
-  const most = () => Math.max(LISTS_LEAST, room());
-  const height = () => Math.min(noteListsHeight(), most());
-  const onDrag = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const [start, from] = [e.clientY, height()];
-    const move = (m: PointerEvent) => setNoteListsHeight(from + start - m.clientY, most());
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-      document.body.classList.remove("resizing-lists");
-    };
-    document.body.classList.add("resizing-lists");
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-  };
-  onCleanup(() => document.body.classList.remove("resizing-lists"));
+/** The notebook's panel with no notebook open: what one is for, and the ways to have one. */
+function NoNotebook() {
+  const recent = () => recentNotebooks().slice(0, 5);
   return (
-    <section
-      ref={part}
-      class="note-lists"
-      aria-label={t("sidebar.inThisNote")}
-      style={noteListsOpen() ? { height: `${height()}px` } : undefined}
-    >
-      <Show when={noteListsOpen()}>
-        <div
-          class="note-lists-resize"
-          role="separator"
-          tabindex="0"
-          aria-orientation="horizontal"
-          aria-label={t("sidebar.resizeLists")}
-          aria-valuenow={height()}
-          aria-valuemin={LISTS_LEAST}
-          aria-valuemax={Number.isFinite(most()) ? most() : undefined}
-          onPointerDown={onDrag}
-          onKeyDown={(e) => {
-            const by = e.key === "ArrowUp" ? 16 : e.key === "ArrowDown" ? -16 : 0;
-            if (!by || e.metaKey || e.ctrlKey || e.altKey) return;
-            e.preventDefault();
-            e.stopPropagation();
-            setNoteListsHeight(height() + by, most());
-          }}
-        />
-      </Show>
-      <button
-        class="note-lists-head"
-        aria-expanded={noteListsOpen()}
-        onClick={() => setNoteListsOpen(!noteListsOpen())}
-      >
-        <Icon name={noteListsOpen() ? "chevronDown" : "chevronRight"} size={12} />
-        {t("sidebar.inThisNote")}
-      </button>
-      <Show when={noteListsOpen()}>
-        <DocumentLists />
-      </Show>
-    </section>
+    <>
+      <PanelHead title={t("sidebar.notebook")} />
+      <div class="nb-scroll">
+        <PanelEmpty icon="book" text={t("sidebar.whatFor")}>
+          <button class="btn" onClick={() => void newNotebookDialog()}>
+            {t("outline.newNotebook")}
+          </button>
+          <button class="sb-link" onClick={() => void openNotebookDialog()}>
+            {t("outline.openNotebook")}
+          </button>
+        </PanelEmpty>
+        <Show when={recent().length}>
+          <h3 class="vars-head">{t("outline.recent")}</h3>
+          <For each={recent()}>
+            {(path) => (
+              <button class="nb-new nb-recent-row" title={path} onClick={() => void openRecentNotebook(path)}>
+                <Icon name="book" />
+                <span>{folderName(path)}</span>
+              </button>
+            )}
+          </For>
+        </Show>
+      </div>
+    </>
   );
 }
 
@@ -1072,63 +1024,62 @@ export function Sidebar(props: { collapsed?: boolean }) {
   };
   onCleanup(() => document.body.classList.remove("resizing-sidebar"));
 
+  // a list is worked out as the document changes: hidden, it goes once it has slid away
+  const [live, setLive] = createSignal(!props.collapsed);
+  createEffect(() => {
+    if (!props.collapsed) return void setLive(true);
+    const gone = setTimeout(() => setLive(false), 250);
+    onCleanup(() => clearTimeout(gone));
+  });
+
   const count = createMemo(() => walk().filter((n) => n.kind === "note").length);
 
   return (
     <nav
       class="sidebar"
       classList={{ collapsed: !!props.collapsed }}
-      aria-label={nb.book ? t("sidebar.notebook") : t("sidebar.documentOutline")}
+      id="sidebar-panel"
+      aria-label={panel() === "notebook" ? t("sidebar.notebook") : t("sidebar.documentOutline")}
       aria-hidden={props.collapsed || undefined}
       inert={props.collapsed || undefined}
       style={{ width: `${sidebarWidth()}px`, "--sb-width": `${sidebarWidth()}px` }}
     >
-      <Show
-        when={nb.book}
-        fallback={
-          <DocumentOutline
-            onNew={() => void newNotebookDialog()}
-            onOpen={() => void openNotebookDialog()}
-            recent={recentNotebooks()
-              .slice(0, 3)
-              .map((path) => ({ path, name: folderName(path) }))}
-            onRecent={(path) => void openRecentNotebook(path)}
-          />
-        }
-      >
+      <Show when={panel() !== "notebook" && live()}>
+        <ListPanel list={list()} />
+      </Show>
+      <Show when={panel() === "notebook" && !nb.book}>
+        <NoNotebook />
+      </Show>
+      {/* the notes stay while another panel shows, as they were left: scrolled, searched, picked */}
+      <Show when={nb.book}>
         {(book) => (
-          <>
-            <button class="nb-switcher" onClick={openSwitcher} aria-haspopup="menu" title={book().path}>
-              <span class="nb-book" aria-hidden="true">
-                <svg
-                  aria-hidden="true"
-                  width="14"
-                  height="14"
-                  viewBox="0 0 14 14"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.2"
+          <div class="sb-panel" hidden={panel() !== "notebook"}>
+            <header class="sb-head">
+              <button class="nb-switcher" onClick={openSwitcher} aria-haspopup="menu" title={book().path}>
+                <span class="nb-book-name">{book().name}</span>
+                <Chevron />
+              </button>
+              <div class="sb-tools">
+                <button
+                  class="sb-icon"
+                  onClick={() => void newSection()}
+                  title={withKeys(t("sidebar.newSectionLower"), "new_section")}
+                  aria-label={t("sidebar.newSectionLower")}
                 >
-                  <path d="M2.5 2.2h7.2a1.3 1.3 0 0 1 1.3 1.3v8.3H3.8a1.3 1.3 0 0 1-1.3-1.3z" stroke-linejoin="round" />
-                  <path d="M2.5 10.5a1.3 1.3 0 0 1 1.3-1.3H11" />
-                </svg>
-              </span>
-              <span class="nb-book-name">{book().name}</span>
-              <Chevron />
-            </button>
+                  <Icon name="newFolder" />
+                </button>
+                <button
+                  class="sb-icon nb-new-note"
+                  onClick={() => void newNote()}
+                  title={withKeys(t("sidebar.newNoteLower"), "new")}
+                  aria-label={t("sidebar.newNoteLower")}
+                >
+                  <Icon name="write" />
+                </button>
+              </div>
+            </header>
             <div class="nb-search">
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 13 13"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.3"
-                aria-hidden="true"
-              >
-                <circle cx="5.6" cy="5.6" r="3.9" />
-                <path d="M8.6 8.6l2.9 2.9" stroke-linecap="round" />
-              </svg>
+              <Icon name="find" size={14} />
               <input
                 ref={searchInput}
                 type="search"
@@ -1206,50 +1157,7 @@ export function Sidebar(props: { collapsed?: boolean }) {
               </Show>
             </div>
             <UndoBar />
-            <div class="sidebar-foot">
-              <button
-                class="nb-new"
-                onClick={() => void newNote()}
-                title={
-                  keysOf("new") ? t("sidebar.newNoteTitle", { shortcut: keyLabel("new") }) : t("sidebar.newNoteLower")
-                }
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                </svg>
-                {t("sidebar.newNoteLower")}
-              </button>
-              <button
-                class="sb-icon"
-                onClick={() => void newSection()}
-                title={
-                  keysOf("new_section")
-                    ? t("sidebar.newSectionTitle", { shortcut: keyLabel("new_section") })
-                    : t("sidebar.newSectionLower")
-                }
-                aria-label={t("sidebar.newSectionLower")}
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.3"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M1.8 4.2a1 1 0 0 1 1-1h3.4l1.4 1.6h5.6a1 1 0 0 1 1 1v6.4a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"
-                    stroke-linejoin="round"
-                  />
-                  <path d="M8 7.2v3.6M6.2 9h3.6" stroke-linecap="round" />
-                </svg>
-              </button>
-            </div>
-            <Show when={nb.current}>
-              <NoteLists />
-            </Show>
-          </>
+          </div>
         )}
       </Show>
       <Ghost />
@@ -1259,7 +1167,19 @@ export function Sidebar(props: { collapsed?: boolean }) {
         role="separator"
         aria-orientation="vertical"
         aria-label={t("sidebar.resize")}
+        tabindex="0"
+        aria-valuenow={sidebarWidth()}
+        aria-valuemin={SIDEBAR_LEAST}
+        aria-valuemax={SIDEBAR_MOST}
         onPointerDown={onResize}
+        onDblClick={() => setSidebarWidth(SIDEBAR_WIDTH)}
+        onKeyDown={(e) => {
+          const by = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
+          if (!by || e.metaKey || e.ctrlKey || e.altKey) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setSidebarWidth(sidebarWidth() + by);
+        }}
       />
     </nav>
   );

@@ -70,8 +70,11 @@ export const COMMANDS: Command[] = [
   ...area("View", [
     ["page_view", "command.page_view", "page"],
     ["toggle_page_guides", "command.toggle_page_guides", "guides"],
-    ["show_variables", "command.show_variables", "variables"],
-    ["toggle_inspector", "native.toggle_inspector", "inspector"],
+    ["show_headings", "command.show_headings", "tree"],
+    ["show_figures", "command.show_figures", "picture"],
+    ["show_checks", "command.show_checks", "checklist"],
+    ["show_variables", "command.show_variables", "xValue"],
+    ["toggle_inspector", "command.toggle_inspector", "inspector"],
     ["focus_mode", "native.focus_mode", "expand"],
     ["region_properties", "command.region_properties", "inspector"],
     ["zoom_in", "native.zoom_in", "zoomIn"],
@@ -86,7 +89,9 @@ export const COMMANDS: Command[] = [
     ["new_notebook", "native.new_notebook", "notebook"],
     ["open_notebook", "native.open_notebook", "notebook"],
     ["search_notebook", "native.search_notebook", "find"],
+    ["show_notebook", "command.show_notebook", "book"],
     ["toggle_sidebar", "command.toggle_sidebar", "sidebar"],
+    ["toggle_rail", "command.toggle_rail", "sidebar"],
   ]),
   ...area("Help", [
     ["help", "native.help", "help"],
@@ -99,12 +104,19 @@ export const COMMANDS: Command[] = [
 export const [NEW_NOTE] = area("Notebook", [["new", "native.new", "note"]]);
 export const [NEW_DOC] = area("File", [["new", "command.new_document", "newDoc"]]);
 
+/** Other words for a command, for who looks for it by where it is and not by its name. */
+export const OTHER_WORDS: Record<string, Key> = {
+  toggle_sidebar: "command.words.sidebar",
+  toggle_inspector: "command.words.inspector",
+};
+
 /** Commands that need files on disk: notebooks and templates of your own. */
 export const WEB_HIDDEN = new Set([
   "new_section",
   "new_notebook",
   "open_notebook",
   "search_notebook",
+  "show_notebook",
   "save_template",
   "version_history",
 ]);

@@ -21,6 +21,57 @@ test.beforeEach(async ({ page }) => {
   await page.getByRole("button", { name: /Blank document/ }).click();
 });
 
+test("the sidebar and the Inspector are found by where they are", async ({ page }) => {
+  const dialog = await keyboard(page);
+  const search = dialog.getByRole("searchbox", { name: "Search, or press a shortcut" });
+  await search.fill("right");
+  await expect(row(page, "toggle_inspector")).toBeVisible();
+  await expect(row(page, "toggle_sidebar")).toHaveCount(0);
+  await search.fill("left");
+  await expect(row(page, "toggle_sidebar")).toBeVisible();
+  await expect(row(page, "toggle_inspector")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.keyboard.press("Meta+k");
+  await page.keyboard.type("right sidebar");
+  await expect(page.getByRole("option").first()).toHaveAccessibleName(/Show or Hide Inspector/);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".inspector")).toBeVisible();
+});
+
+test("an arrow with ⌥⌘ is a shortcut, on the page, in a formula and with something selected", async ({ page }) => {
+  await keyboard(page);
+  await add(page, "toggle_inspector").click();
+  await page.keyboard.press("Meta+ArrowRight");
+  await expect(note(page, "toggle_inspector")).toContainText(
+    "⌘→ already moves the cursor or what is selected. ⌥⌘→ is free.",
+  );
+  await add(page, "toggle_inspector").click();
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(keys(page, "toggle_inspector")).toHaveText(["⌥⌘I", "⌥⌘→"]);
+  await page.keyboard.press("Escape");
+  const inspector = page.locator(".inspector");
+  await expect(inspector).toHaveClass(/collapsed/);
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(inspector).not.toHaveClass(/collapsed/);
+  await page.mouse.click(500, 300);
+  await page.keyboard.type("a:=12");
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(inspector).toHaveClass(/collapsed/);
+  await page.keyboard.press("Escape");
+  const region = page.locator(".region.math");
+  await expect(region).toHaveClass(/selected/);
+  // where it is in the document: on the screen the page moves as the Inspector slides
+  const place = () => region.evaluate((el) => [(el as HTMLElement).style.left, (el as HTMLElement).style.top]);
+  const before = await place();
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(inspector).not.toHaveClass(/collapsed/);
+  await page.keyboard.press("Alt+Meta+ArrowRight");
+  await expect(inspector).toHaveClass(/collapsed/);
+  // the arrow moved nothing
+  expect(await place()).toEqual(before);
+});
+
 test("a command without a shortcut gets one, by keyboard, and keeps it", async ({ page }) => {
   const dialog = await keyboard(page);
   await dialog.getByRole("searchbox", { name: "Search, or press a shortcut" }).fill("solve");
@@ -98,6 +149,8 @@ test("keys of two commands are in red on both, say which one they run, and are f
   await page.keyboard.press("Escape");
   await page.keyboard.press("Meta+d");
   await expect(page.locator(".region.plot2d")).toHaveCount(1);
+  // its first field takes the keyboard, and the app still hears its shortcuts there
+  await expect(page.getByRole("textbox", { name: "Plot" })).toBeFocused();
   // taken away from the plot, they are Duplicate's again
   await keyboard(page);
   await dialog.getByRole("button", { name: /Plot.*: remove ⌘D$/ }).click();

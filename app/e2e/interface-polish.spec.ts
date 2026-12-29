@@ -184,19 +184,18 @@ const command = (page: Page, name: string) =>
   }, name);
 
 for (const lang of ["en", "pt-BR", "es"])
-  test(`the outline's tabs fit the sidebar in ${lang}`, async ({ page }) => {
+  test(`the heads of the sidebar's panels fit in ${lang}, at its narrowest`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("quire.sidebar.width", "190"));
     await beamWith(page, lang, 1024);
-    await command(page, "toggle_sidebar");
-    await expect(page.locator(".ol-tab")).toHaveCount(4);
-    const cut = () =>
-      page.evaluate(() => {
-        const box = document.querySelector(".ol-tabs")!.getBoundingClientRect();
-        // the names of the lists not shown are there for a screen reader alone
-        const seen = [...document.querySelectorAll(".ol-tab-name, .ol-count")].filter((e) => e.clientWidth > 1);
-        return seen.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > box.right)
-          .length;
-      });
-    await expect.poll(cut).toBe(0);
+    for (const id of ["notebook", "headings", "figures", "checks", "variables"]) {
+      await page.locator(`.rail [data-panel="${id}"]`).click();
+      const cut = () =>
+        page.locator(".sidebar .sb-head").evaluate((head) => {
+          const edge = head.getBoundingClientRect().right;
+          return [...head.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right > edge).length;
+        });
+      await expect.poll(cut, id).toBe(0);
+    }
   });
 
 test("the header's toolbar never covers the header, on two lines too", async ({ page }) => {
