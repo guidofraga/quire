@@ -168,6 +168,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `Plot3D.tsx` | 3D plots on a canvas: faces painted farthest first, curves, the box with its numbers; turning and zooming the saved camera; Inspector ▸ 3D Plot. |
 | `geom3d.ts` | 3D plot geometry without the DOM: the data's box, the orthographic camera, faces of a grid, height colours, round ticks. |
 | `math.ts` | AST → MathML; a line as its result display draws it (`Shape`). |
+| `fractionBars.ts` | In WebKit, fraction bars at least 1px thick: a thinner one vanished on some lines of a screen that isn't Retina. |
 | `resultDisplay.ts` | Result display per formula (#188): which one a line has (its own, `hideInput`, the document's), the five with their menu names, what is written when one is chosen. The menus, the Inspector and the commands are in `actions.ts`, `Inspector.tsx` and `Palette.tsx`. |
 | `highlight.ts` | A region's highlight and border (`background`, `border`): the commands. |
 | `colors.ts` | The colours offered for highlights, fills and text, and the one drawn: light enough to read on, or dark enough to read (the Word export has the same rule). |

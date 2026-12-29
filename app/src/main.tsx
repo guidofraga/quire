@@ -1,6 +1,7 @@
 import { render } from "solid-js/web";
 import { api, exportJob } from "./api";
 import { App } from "./App";
+import { keepFractionBars } from "./fractionBars";
 import { locale, loadLanguage } from "./i18n";
 import { applyTheme } from "./settings";
 import "./styles.css";
@@ -18,6 +19,8 @@ if (exportJob) void api.exportStep("starting the page").catch(() => {});
 
 // the theme chosen in Settings before the first paint, so a forced Dark doesn't flash light
 void applyTheme();
+
+keepFractionBars(document.body);
 
 // the interface's language, if it is not English, arrives before the first paint (so nothing shows
 // in English first); on a connection that hangs, the page starts in English and changes when it does
