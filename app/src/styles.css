@@ -7664,9 +7664,14 @@ input[type="radio"]:focus-visible,
   font-weight: 600;
   line-height: var(--line-body);
   white-space: nowrap;
+  /* a long name in a narrow panel gives way to the count and the buttons */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sb-count {
+  flex: none;
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted);

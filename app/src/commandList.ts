@@ -91,6 +91,7 @@ export const COMMANDS: Command[] = [
     ["search_notebook", "native.search_notebook", "find"],
     ["show_notebook", "command.show_notebook", "book"],
     ["toggle_sidebar", "command.toggle_sidebar", "sidebar"],
+    ["toggle_rail", "command.toggle_rail", "sidebar"],
   ]),
   ...area("Help", [
     ["help", "native.help", "help"],

@@ -210,12 +210,17 @@ export type List = (typeof LISTS)[number];
 export const PANELS = ["notebook", ...LISTS] as const;
 export type Panel = (typeof PANELS)[number];
 
-/** Whether the strip of icons is on screen (⌘\\ hides it with its panel). */
-const [railOpen, setRailSignal] = createSignal(read<unknown>("quire.sidebar.open", true) !== false);
+/** Whether the strip of icons is on screen: always, unless someone puts it away. */
+const [railOpen, setRailSignal] = createSignal(read<unknown>("quire.sidebar.strip", true) !== false);
 export { railOpen };
-/** Whether a panel is open beside it. Until it is chosen: with a notebook, yes. */
+/**
+ * Whether a panel is open beside it. Until it is chosen: with a notebook, yes, unless the sidebar
+ * was closed in a version that had no strip (`quire.sidebar.open`).
+ */
 const paneRead = read<unknown>("quire.sidebar.pane", null);
-const [pane, setPaneSignal] = createSignal<boolean | null>(typeof paneRead === "boolean" ? paneRead : null);
+const [pane, setPaneSignal] = createSignal<boolean | null>(
+  typeof paneRead === "boolean" ? paneRead : read<unknown>("quire.sidebar.open", null) === false ? false : null,
+);
 /** Which one. Until it is chosen: the notebook when there is one, else the headings. */
 const panelRead = read<unknown>("quire.sidebar.panel", null);
 const [picked, setPicked] = createSignal<Panel | null>(PANELS.find((p) => p === panelRead) ?? null);
@@ -226,11 +231,11 @@ export const panel = (): Panel => {
 };
 
 /** Whether a panel is on screen. */
-export const sidebarShown = () => railOpen() && (pane() ?? nb.book !== null);
+export const sidebarShown = () => pane() ?? nb.book !== null;
 
-function setRailOpen(open: boolean) {
+export function setRailOpen(open: boolean) {
   setRailSignal(open);
-  write("quire.sidebar.open", open);
+  write("quire.sidebar.strip", open);
 }
 
 export function setPaneOpen(open: boolean) {
@@ -243,15 +248,8 @@ export function showPanel(p: Panel) {
   batch(() => {
     setPicked(p);
     write("quire.sidebar.panel", p);
-    setRailOpen(true);
     setPaneOpen(true);
   });
-}
-
-/** ⌘\\: with a panel open, only the page; otherwise the strip and the panel last shown. */
-export function toggleSidebar() {
-  if (sidebarShown()) return setRailOpen(false);
-  batch(() => (setRailOpen(true), setPaneOpen(true)));
 }
 
 /** The list of the document that shows, for the part in view. */

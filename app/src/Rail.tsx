@@ -27,7 +27,7 @@ const TIP_AFTER = 350;
 const [drag, setDrag] = createSignal<{ id: Panel; from: number; to: number; by: number; step: number } | null>(null);
 const [tip, setTip] = createSignal<{ label: string; keys: string; at: number } | null>(null);
 
-function openRailMenu(e: MouseEvent) {
+function openRailMenu(e: MouseEvent, hide: () => void) {
   e.preventDefault();
   setTip(null);
   const on = (e.target as HTMLElement).closest("button")?.getBoundingClientRect();
@@ -38,6 +38,7 @@ function openRailMenu(e: MouseEvent) {
     run: () => (closeMenu(), toggleInRail(id)),
   }));
   if (railChanged()) items.push(null, { label: t("rail.restore"), run: () => (closeMenu(), resetRail()) });
+  items.push(null, { label: t("rail.hide"), run: () => (closeMenu(), hide()) });
   // from the keyboard there is no pointer to open it at
   const keyed = e.clientX === 0 && e.clientY === 0 && on;
   setMenu({ x: keyed ? on.right + 4 : e.clientX, y: keyed ? on.top : e.clientY, items });
@@ -159,7 +160,7 @@ export function Rail(props: { run: (id: string) => void }) {
       aria-label={t("rail.panels")}
       aria-hidden={!railOpen() || undefined}
       inert={!railOpen() || undefined}
-      onContextMenu={openRailMenu}
+      onContextMenu={(e) => openRailMenu(e, () => props.run("toggle_rail"))}
       onKeyDown={onKeys}
       onPointerLeave={hideTip}
       onFocusOut={hideTip}

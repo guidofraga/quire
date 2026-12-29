@@ -100,7 +100,11 @@ import {
   recentNotebooks,
   sidebarShown,
   showPanel,
-  toggleSidebar,
+  setPaneOpen,
+  setRailOpen,
+  railOpen,
+  panel,
+  type Panel,
 } from "./notebook";
 import {
   focusNotebookSearch,
@@ -984,16 +988,31 @@ const ON_LINE: Record<string, [run: () => void, insert: string]> = {
   field_here: [() => controlHere("field"), "insert_field"],
 };
 
+/** Close the sidebar's panel; the page takes the keyboard if the panel had it. */
+function closePanel() {
+  if (document.activeElement?.closest(".sidebar")) focusCanvas();
+  setPaneOpen(false);
+}
+
+/** A panel's command, as its icon: opens it and goes there, or closes it when it is the one open. */
+function panelCommand(p: Panel, focus: () => void, only: boolean) {
+  if (!only && sidebarShown() && panel() === p) return closePanel();
+  showPanel(p);
+  focus();
+}
+
 function runCommand(id: string) {
   const onLine = ON_LINE[id];
   if (onLine) {
     if (lineOfMath()) return onLine[0]();
     id = onLine[1];
   }
-  if (focusMode() && ENDS_FOCUS.has(id)) {
+  const wasFocused = focusMode() && ENDS_FOCUS.has(id);
+  if (wasFocused) {
     setFocusMode(false);
     // hidden by focus mode, not closed: asked for, it comes back as it was
     if (id === "toggle_sidebar" && sidebarShown()) return;
+    if (id === "toggle_rail" && railOpen()) return;
     if (id === "toggle_inspector" && state.inspector) return;
   }
   if (tableCommand(id)) {
@@ -1113,18 +1132,23 @@ function runCommand(id: string) {
     case "open_notebook":
       return openNotebookDialog();
     case "toggle_sidebar":
-      return toggleSidebar();
+      return sidebarShown() ? closePanel() : setPaneOpen(true);
+    case "toggle_rail":
+      setRailOpen(!railOpen());
+      if (!railOpen()) flash(t("rail.hidden", { command: t("command.toggle_rail"), keys: shortcutLabel("⌘K", isMac) }));
+      return;
     case "show_notebook":
-      showPanel("notebook");
-      return focusNotes();
+      return panelCommand("notebook", focusNotes, wasFocused);
     case "show_headings":
     case "show_figures":
     case "show_checks":
-      showPanel(id === "show_headings" ? "headings" : id === "show_figures" ? "figures" : "checks");
-      return focusList();
+      return panelCommand(
+        id === "show_headings" ? "headings" : id === "show_figures" ? "figures" : "checks",
+        focusList,
+        wasFocused,
+      );
     case "show_variables":
-      showPanel("variables");
-      return focusVariables();
+      return panelCommand("variables", focusVariables, wasFocused);
     case "search_notebook":
       return nb.book ? focusNotebookSearch() : openNotebookDialog();
     case "open":

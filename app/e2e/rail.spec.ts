@@ -31,18 +31,72 @@ test("an icon opens its panel, another takes its place, and the one lit closes i
   await expect(strip(page)).toBeVisible();
 });
 
-test("⌘\\ hides the strip with its panel, and brings back the panel last shown", async ({ page }) => {
+test("the sidebar's button and ⌘\\ open and close the panel, and leave the strip", async ({ page }) => {
   await openBeam(page);
+  const panel = page.locator(".sidebar");
+  const button = page.getByRole("button", { name: "Sidebar", exact: true });
   await icon(page, "Figures").click();
+  await button.click();
+  await expect(panel).toBeHidden();
+  await expect(strip(page)).toBeVisible();
+  await button.click();
+  await expect(panel.getByRole("heading", { name: "Figures" })).toBeVisible();
   await page.locator(".viewport").click({ position: { x: 20, y: 300 } });
   await page.keyboard.press(`${mod}+\\`);
-  await expect(strip(page)).toBeHidden();
-  await expect(page.locator(".sidebar")).toBeHidden();
+  await expect(panel).toBeHidden();
+  await expect(strip(page)).toBeVisible();
+  // closed is how it starts the next time
   await page.reload();
   await page.getByRole("button", { name: /Blank document/ }).click();
+  await expect(strip(page)).toBeVisible();
+  await expect(panel).toBeHidden();
+});
+
+test("a sidebar closed in a version without the strip starts closed, with the strip", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("quire.sidebar.open", "false"));
+  await openBeam(page);
+  await expect(strip(page)).toBeVisible();
+  await expect(page.locator(".sidebar")).toBeHidden();
+});
+
+test("a panel's shortcut opens it, goes there, and pressed again closes it", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("quire.prefs", JSON.stringify({ keys: { show_variables: ["⌥⌘J"], show_headings: ["⌥⌘H"] } })),
+  );
+  await openBeam(page);
+  const panel = page.locator(".sidebar");
+  await page.locator(".viewport").click({ position: { x: 20, y: 300 } });
+  await page.keyboard.press(`Alt+${mod}+j`);
+  await expect(panel.getByRole("searchbox", { name: "Search variables" })).toBeFocused();
+  await page.keyboard.press(`Alt+${mod}+j`);
+  await expect(panel).toBeHidden();
+  // the page has the keyboard again
+  expect(await page.evaluate(() => !!document.activeElement?.closest(".canvas-pane"))).toBe(true);
+  // another panel's shortcut puts it in the place of the one open
+  await page.keyboard.press(`Alt+${mod}+j`);
+  await expect(panel.getByRole("heading", { name: "Variables" })).toBeVisible();
+  await page.keyboard.press(`Alt+${mod}+h`);
+  await expect(panel.getByRole("heading", { name: "Headings" })).toBeVisible();
+  // hidden by focus mode it is not closed: asked for, it comes back
+  await page.evaluate(() => (window as any).__quire.runCommand("focus_mode"));
+  await expect(panel).toBeHidden();
+  await page.keyboard.press(`Alt+${mod}+h`);
+  await expect(panel.getByRole("heading", { name: "Headings" })).toBeVisible();
+});
+
+test("the strip can be put away, and its panels still open and close", async ({ page }) => {
+  await openBeam(page);
+  await icon(page, "Headings").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide Icons" }).click();
   await expect(strip(page)).toBeHidden();
+  await expect(page.getByText(/brings them back/).first()).toBeVisible();
   await page.getByRole("button", { name: "Sidebar", exact: true }).click();
-  await expect(page.locator(".sidebar").getByRole("heading", { name: "Figures" })).toBeVisible();
+  await expect(page.locator(".sidebar").getByRole("heading", { name: "Headings" })).toBeVisible();
+  await expect(strip(page)).toBeHidden();
+  await page.keyboard.press(`${mod}+k`);
+  await page.keyboard.type("panel icons");
+  await page.keyboard.press("Enter");
+  await expect(strip(page)).toBeVisible();
 });
 
 test("a failing check shows on its icon, and its panel can show only those", async ({ page }) => {
