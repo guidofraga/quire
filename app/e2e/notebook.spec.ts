@@ -55,6 +55,17 @@ test("what you write is saved by itself, without Edited", async ({ page }) => {
   expect(JSON.parse(doc("Forces.quirez")).meta.title).toBe("Forces");
 });
 
+test("⌘S writes the note there and then, the line being typed included", async ({ page }) => {
+  await openBook(page);
+  await name(page, "Forces");
+  await page.mouse.click(900, 300);
+  await page.keyboard.type("F:=12 kN");
+  await page.keyboard.press("Meta+s");
+  // sooner than it saves itself, 600 ms after the last key
+  await expect.poll(() => doc("Forces.quirez"), { timeout: 5000, intervals: [50] }).toMatch(/F ?:= ?12 ?'?kN/);
+  await expect(page.locator(".toast")).toContainText("Forces");
+});
+
 test("sections hold notes; dragging a note into one moves its file", async ({ page }) => {
   await openBook(page);
   await name(page, "Newton");

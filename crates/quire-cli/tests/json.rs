@@ -251,6 +251,20 @@ fn new_makes_the_document_in_the_docs() {
     let moment = v["regions"].as_array().unwrap().iter().find(|r| r["defines"] == "M.Ed").unwrap();
     assert_eq!(moment["result"], "67.84 'kN*'m");
 
+    // results come in the units of the text, and math left out of its block is told
+    std::fs::write(
+        source,
+        "L := 6 m // span\n\nSee x := 2 below.\n\n```math\nq := 12 kN/m\nM := q*(6 m)^2/8 =\n```\n",
+    )
+    .unwrap();
+    let (code, v) = quire_json(&["new", source, "-o", out, "--force", "--json"]);
+    let told = v["problems"].as_array().unwrap();
+    assert_eq!((code, told.len(), &told[0]["sourceLine"]), (0, 1, &json!(1)), "{v}");
+    assert!(told[0]["message"].as_str().unwrap().contains("this line is text"));
+    let (_, v) = quire_json(&["eval", out, "--json"]);
+    let moment = v["regions"].as_array().unwrap().iter().find(|r| r["defines"] == "M").unwrap();
+    assert_eq!(moment["result"], "54 'kN*'m");
+
     let before = std::fs::read(Path::new(out).join("document.json")).unwrap();
     std::fs::write(source, "Text\n\n```math\na := 1\nb := c + 1\n```\n").unwrap();
     let (code, v) = quire_json(&["new", source, "-o", out, "--json"]);

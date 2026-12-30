@@ -6499,6 +6499,14 @@ a.xref-missing {
   padding-block: var(--space-1);
 }
 
+/* what a template has goes on a second line rather than being cut */
+.welcome-item.template small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
 .welcome-thumb .t-paper {
   fill: #fff;
 }
@@ -6725,6 +6733,11 @@ a.xref-missing {
   margin: 0 4px 0 14px;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+/* the value is not on it: the thumb only marks the nearer end */
+.control-slider.beyond {
+  opacity: 0.5;
 }
 
 .control-slider:disabled {

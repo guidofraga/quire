@@ -154,3 +154,9 @@ describe("a control as the file has it", () => {
     expect(sameUnit({ type: "slider" }, s("n := 4"))).toBe(true);
   });
 });
+
+it("a slider whose steps can't be written is none, and limits stay numbers", () => {
+  expect(trackOf({ type: "slider", min: 0, max: 1e-16, step: 1e-17 })).toBeNull();
+  const s = settingOf("x := 1.5e308")!;
+  expect(Number.isFinite(firstLimits(s).max)).toBe(true);
+});

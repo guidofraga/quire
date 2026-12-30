@@ -1,5 +1,7 @@
 // Keys that belong to a text field when one has focus: Select All and Backspace.
 
+import { isCustom, pressedCommand } from "./hotkeys";
+
 const TEXT_INPUTS = new Set(["text", "search", "email", "url", "tel", "password", "number", ""]);
 
 function textControl(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
@@ -18,10 +20,10 @@ export function focusedTextField(): HTMLInputElement | HTMLTextAreaElement | nul
 
 /**
  * Keys typed in a field are the field's; ⌘S, ⌥⌘I and the app's other shortcuts still reach the
- * window, which would leave them to the browser otherwise.
+ * window, which would leave them to the browser otherwise. So do those the user chose (⌥J, F5).
  */
 export function ownKeys(e: KeyboardEvent) {
-  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
+  if (!e.metaKey && !e.ctrlKey && !isCustom(pressedCommand(e))) e.stopPropagation();
 }
 
 /** Select All inside the focused field, when there is one; true when it did. */

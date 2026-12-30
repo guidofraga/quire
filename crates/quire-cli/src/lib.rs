@@ -35,6 +35,7 @@ pub fn create(
         let id = p.region.as_deref().map(|r| r.split(':').next().unwrap_or(r));
         p.source_line = plain.lines.iter().find(|(i, _)| Some(i.as_str()) == id).map(|(_, line)| *line);
     }
+    found.extend(plain.stray.into_iter().map(|(line, text)| validate::Problem::stray_math(line, text)));
     Ok((plain.lines.len(), found))
 }
 

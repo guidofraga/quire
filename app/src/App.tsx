@@ -56,7 +56,7 @@ import { insertTable, isSheet, tableCommand, trackEvaluation, undoInCell } from 
 import { insertPlot } from "./Plot";
 import { insertSolveBlock } from "./SolveBlock";
 import { ChoiceList, insertChoice } from "./Choice";
-import { ChoiceSource, choiceHere } from "./ChoiceSource";
+import { ChoiceSource, choiceHere, unfinishedChoice } from "./ChoiceSource";
 import { controlHere, insertControl } from "./Control";
 import { insertPlot3d } from "./Plot3D";
 import { findStep, openFind } from "./find";
@@ -111,6 +111,7 @@ import {
   focusNotebookSearch,
   focusNotes,
   guardUnsaved,
+  setSaver,
   newNotebookDialog,
   NoteTitle,
   openNotebookDialog,
@@ -143,8 +144,8 @@ import {
 } from "./share";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
-import { isCustom, keyLabel, keysOf, menuKeys, menuPressed, withKeys } from "./hotkeys";
-import { EDITOR_KEYS, shortcutCommand, shortcutLabel, textShortcut } from "./shortcuts";
+import { isCustom, keyLabel, keysOf, menuKeys, menuPressed, pressedCommand, withKeys } from "./hotkeys";
+import { EDITOR_KEYS, shortcutLabel, textShortcut } from "./shortcuts";
 import { type Align, activeView, commands, LINK_EVENT, run as runText, setStyle } from "./richtext";
 import {
   type AlignMode,
@@ -367,8 +368,13 @@ async function save(as = false) {
   // signed just now: the signature goes into this save
   const pending = signing();
   if (pending) await pending;
-  // ⌘S in a notebook just makes sure the note is on disk now
-  if (nb.current && !as) return void flushSave(true);
+  // ⌘S in a notebook makes sure the note is on disk now, and says so
+  if (nb.current && !as) {
+    const note = nb.current;
+    await flushSave(true);
+    if (nb.current === note && !state.dirty) flash(t("app.saved", { name: fileName(state.path) }));
+    return;
+  }
   commitEditing();
   if (isWeb) return download();
   let path = state.path;
@@ -1257,7 +1263,7 @@ function selectedTextShortcuts(e: KeyboardEvent) {
  * Redo and Select All; a header or footer being edited gets the app's.
  */
 function desktopShortcuts(e: KeyboardEvent) {
-  const id = shortcutCommand(e, isMac, false, prefs.keys);
+  const id = pressedCommand(e);
   if (!id || (isMac && !EDITOR_KEYS.has(id) && !isCustom(id))) return;
   // a header or footer being edited has no undo of its own: runCommand does it
   if (EDITOR_KEYS.has(id) && (state.editing || focusedTextField())) return;
@@ -1281,7 +1287,7 @@ function runOnce(id: string, from: "page" | "menu") {
 /** In a plain browser there is no native menu: the page runs the same shortcuts. */
 function browserShortcuts(e: KeyboardEvent) {
   if (e === ranWhileEditing) return;
-  const id = shortcutCommand(e, isMac, true, prefs.keys);
+  const id = pressedCommand(e, true);
   if (!id) return;
   // a header or footer being edited has no undo of its own: runCommand does it
   if (EDITOR_KEYS.has(id) && (state.editing || focusedTextField())) return;
@@ -1299,7 +1305,7 @@ function editingShortcuts(e: KeyboardEvent) {
   // the page and the editors move with the arrows whatever else is held: a shortcut with one comes first
   const arrow = e.key.startsWith("Arrow");
   if (!state.editing && !arrow) return;
-  const id = shortcutCommand(e, isMac, false, prefs.keys);
+  const id = pressedCommand(e);
   if (!id || EDITOR_KEYS.has(id) || !((isMac ? e.metaKey : e.ctrlKey) || isCustom(id))) return;
   ranWhileEditing = e;
   e.preventDefault();
@@ -1371,6 +1377,9 @@ function speakChanges() {
     ),
   );
 }
+
+/** The errors the toolbar counts. */
+const errorCount = () => Math.max(0, (state.report?.errorCount ?? 0) - (unfinishedChoice() ? 1 : 0));
 
 export function App() {
   createEffect(on(() => state.rev, liveReport.schedule));
@@ -1453,7 +1462,8 @@ export function App() {
     if (isTauri) createRoot(() => createEffect(() => void api.setMenuLabels(nativeLabels()).catch(() => {})));
     // and with the shortcuts chosen in Settings ▸ Keyboard
     if (isTauri) createRoot(() => createEffect(() => void api.setMenuKeys(menuKeys()).catch(() => {})));
-    await guardClose(() => state.dirty && !nb.current, api.clearRecovery, flushSave);
+    setSaver(() => save());
+    await guardClose(() => state.dirty && !nb.current, guardUnsaved, api.clearRecovery, flushSave);
     installAutosave();
     setDiskHandlers({ reload: reloadDocument, saveCopy: () => save(true) });
     // a file that Dropbox, iCloud or Git changed while the window was away
@@ -1645,18 +1655,18 @@ export function App() {
             aria-label={t("status.document")}
             onKeyDown={(e) => toolbarKeys(e, focusCanvas)}
           >
-            <Show when={(state.report?.errorCount ?? 0) > 0}>
+            <Show when={errorCount() > 0}>
               <button
                 class="errors"
                 onClick={openErrorsMenu}
                 title={
                   keysOf("next_error")
                     ? t("status.errorsTitle", { keys: keyLabel("next_error") })
-                    : t("status.errors", { count: state.report!.errorCount })
+                    : t("status.errors", { count: errorCount() })
                 }
                 aria-haspopup="menu"
               >
-                {t("status.errors", { count: state.report!.errorCount })}
+                {t("status.errors", { count: errorCount() })}
               </button>
             </Show>
             <Show when={outdated()}>
@@ -1758,9 +1768,9 @@ export function App() {
               <Show when={focusMode()}>
                 <div class="focus-bar" role="toolbar" aria-label={t("focus.bar")}>
                   {/* a wrong number is news in any mode */}
-                  <Show when={(state.report?.errorCount ?? 0) > 0}>
+                  <Show when={errorCount() > 0}>
                     <button class="btn focus-errors" onClick={openErrorsMenu} aria-haspopup="menu">
-                      {t("status.errors", { count: state.report!.errorCount })}
+                      {t("status.errors", { count: errorCount() })}
                     </button>
                   </Show>
                   <button

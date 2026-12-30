@@ -98,12 +98,16 @@ interface DocWords {
   unsigned: string;
   changedSince: string;
   given: string;
+  missingRef: string;
+  /** What a new caption and a new area say until they are given words. */
+  newCaption: string;
+  newArea: string;
 }
 
 /** Every word or phrase a document prints for itself. */
 export type DocWord = keyof DocWords | "continued";
 
-const DOC_WORDS: Record<string, DocWords> = {
+export const DOC_WORDS: Record<string, DocWords> = {
   en: {
     checksTitle: "Summary of Checks",
     contentsTitle: "Contents",
@@ -131,6 +135,9 @@ const DOC_WORDS: Record<string, DocWords> = {
     unsigned: "Not signed",
     changedSince: "Changed since signed",
     given: "Given",
+    missingRef: "missing reference",
+    newCaption: "Caption", // i18n-ignore
+    newArea: "Area", // i18n-ignore
   },
   pt: {
     checksTitle: "Resumo das verificações",
@@ -159,6 +166,9 @@ const DOC_WORDS: Record<string, DocWords> = {
     unsigned: "Não assinado",
     changedSince: "Alterado desde a assinatura",
     given: "Dado",
+    missingRef: "referência não encontrada",
+    newCaption: "Legenda",
+    newArea: "Área",
   },
   es: {
     checksTitle: "Resumen de comprobaciones",
@@ -187,6 +197,9 @@ const DOC_WORDS: Record<string, DocWords> = {
     unsigned: "Sin firmar",
     changedSince: "Modificado desde la firma",
     given: "Dado",
+    missingRef: "referencia no encontrada",
+    newCaption: "Leyenda",
+    newArea: "Área",
   },
 };
 

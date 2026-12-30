@@ -5,7 +5,7 @@ import { ownKeys } from "./fieldKeys";
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
 import { announce } from "./a11y";
-import { api, confirmDiscard, DOC_EXT, isMac, pickNewNotebookPath, pickNotebookFolder } from "./api";
+import { api, DOC_EXT, isMac, leaveUnsaved, pickNewNotebookPath, pickNotebookFolder } from "./api";
 import { Chevron, Icon } from "./icons";
 import { ListPanel } from "./Outline";
 import { PanelEmpty, PanelHead } from "./Panel";
@@ -88,6 +88,10 @@ const folderName = (path: string) =>
 // Opening and making notebooks
 // ---------------------------------------------------------------------------
 
+let saver: () => Promise<unknown> = () => Promise.resolve();
+/** How the open document is saved (App.tsx has the command). */
+export const setSaver = (save: () => Promise<unknown>) => (saver = save);
+
 /**
  * Before a document is replaced: a note in a notebook saves itself, so there is nothing to ask;
  * an unsaved plain document asks first. Welcome, App and this sidebar all use it, so it lives here.
@@ -95,7 +99,7 @@ const folderName = (path: string) =>
 export async function guardUnsaved(): Promise<boolean> {
   // a note in a notebook saves itself: finish that, nothing to ask
   if (nb.current) return flushSave().then(() => true);
-  return !state.dirty || (await confirmDiscard());
+  return !state.dirty || (await leaveUnsaved(() => state.dirty, saver));
 }
 
 // The dialogs ask before they show a picker, so a cancelled discard never opens one.

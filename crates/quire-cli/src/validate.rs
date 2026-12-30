@@ -43,6 +43,12 @@ pub struct Problem {
 }
 
 impl Problem {
+    /// A definition written as text for `quire new`.
+    pub(crate) fn stray_math(line: usize, text: String) -> Self {
+        let message = "this line is text, and works out nothing: math goes between ```math and ```";
+        Problem { source_line: Some(line), expr: Some(text), ..Problem::new(Severity::Warning, message) }
+    }
+
     fn new(severity: Severity, message: impl Into<String>) -> Self {
         Problem {
             severity,

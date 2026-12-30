@@ -1061,3 +1061,31 @@ test("two numbers just typed aren't joined by a merge, before their results come
   await expect(page.getByRole("status").filter({ hasText: "A merged cell keeps one content" })).toBeAttached();
   expect((await stored(page)).merged).toBeUndefined();
 });
+
+test("cells copied to another program are their values, and here their formulas", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  for (const line of ["2 kN", "=A1*2", '="=1+1"']) {
+    await page.keyboard.type(line);
+    await page.keyboard.press("Enter");
+  }
+  await expect(cell(page, 1, 0)).toContainText("4");
+  await cell(page, 0, 0).click();
+  await cell(page, 2, 0).click({ modifiers: ["Shift"] });
+  const copied = await page.evaluate(() => {
+    const data = new DataTransfer();
+    document.activeElement!.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    return { plain: data.getData("text/plain"), html: data.getData("text/html") };
+  });
+  // the last one is a text: Excel must not work it out
+  expect(copied.plain).toBe("2 kN\n4 kN\n'=1+1");
+  expect(copied.html).toContain("<td>4 kN</td>");
+  expect(copied.html).toContain("mso-number-format:'\\@'\">=1+1</td>");
+  await cell(page, 1, 0).click();
+  await page.keyboard.press("ControlOrMeta+c");
+  await cell(page, 1, 1).click();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect.poll(async () => (await stored(page)).rows[1][1]).toBe("=B1*2");
+});

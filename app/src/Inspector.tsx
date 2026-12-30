@@ -74,7 +74,7 @@ import { prettyValue } from "./math";
 import type { Control, Region } from "./types";
 import { Check, Field, Select } from "./controls";
 import { Icon } from "./icons";
-import { listTitle, OWN_WORDS } from "./labels";
+import { docWord, listTitle, OWN_WORDS } from "./labels";
 import { WordFields } from "./WordFields";
 import { bodySize, type FontPreset, PRESETS, type PresetInfo, presetOf, SERIF_FONT } from "./typography";
 
@@ -761,7 +761,7 @@ function CaptionFields(props: { r: Region }) {
         checked={!!props.r.caption}
         label={t("inspector.showCaption")}
         onChange={(on) =>
-          updateRegion(props.r.id, { caption: on ? { text: "Caption", position: "below" } : undefined })
+          updateRegion(props.r.id, { caption: on ? { text: docWord("newCaption"), position: "below" } : undefined })
         }
       />
       <Show when={props.r.caption}>

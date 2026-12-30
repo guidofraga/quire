@@ -2312,7 +2312,7 @@ export function insertArea() {
   const y = state.caret?.[1] ?? snap(contentBottom() + GRID);
   const id = newId();
   mutate((d) => {
-    d.regions.push({ id, kind: "area", at: [0, y], height: 90, title: "Area", regions: [] }); // i18n-ignore: stored
+    d.regions.push({ id, kind: "area", at: [0, y], height: 90, title: docWord("newArea"), regions: [] });
   });
   regroup([id]);
 }

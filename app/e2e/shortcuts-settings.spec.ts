@@ -431,3 +431,26 @@ test("the + and the × are in the middle of what the mouse lights up", async ({ 
     for (const d of off) expect(Math.abs(d)).toBeLessThan(1);
   }
 });
+
+test("keys given to Save join the ones it has, and work while a field is typed in", async ({ page }) => {
+  await keyboard(page);
+  await add(page, "save").click();
+  await page.keyboard.press("Alt+j");
+  await expect(keys(page, "save")).toHaveText(["⌘S", "⌥J"]);
+  // a page break has ⌘↩, which no other command can have: it can be taken away and given back
+  await row(page, "insert_pagebreak").locator(".key-remove").click();
+  await expect(keys(page, "insert_pagebreak")).toHaveCount(0);
+  await add(page, "insert_pagebreak").click();
+  await page.keyboard.press("Meta+Enter");
+  await expect(keys(page, "insert_pagebreak")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.mouse.click(500, 300);
+  await page.keyboard.type("\\choice ");
+  const asked: string[] = [];
+  page.on("dialog", (d) => (asked.push(d.message()), d.dismiss()));
+  await expect(page.locator(".choice-source input")).toBeFocused();
+  await page.keyboard.press("Alt+j");
+  await expect.poll(() => asked.length).toBe(1);
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => asked.length).toBe(2);
+});

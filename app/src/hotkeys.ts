@@ -2,6 +2,7 @@
 // them. Everything that shows a shortcut asks here, so it says what the keys really do.
 import { createMemo, createRoot, createSignal } from "solid-js";
 import { isMac, isTauri, isWeb } from "./api";
+import { KEYED_COMMANDS } from "./commandList";
 import { prefs, setPref } from "./settings";
 import {
   accelerator,
@@ -12,6 +13,8 @@ import {
   defaultKeys,
   fixedUse,
   type Keys,
+  pressedKeys,
+  shortcutCommand,
   shortcutLabel,
   textKeys,
   heldKeys,
@@ -21,9 +24,16 @@ import {
 /** Shortcuts a browser keeps for itself (new window, private window, print, reopen tab): they never reach the page. */
 const WEB_RESERVED = new Set(["new", "new_from_template", "page_view", "insert_text"]);
 
+/** All that is kept, also for commands this version hasn't: another one may have written them. */
+const kept = (): CustomKeys => Object.fromEntries(Object.entries(prefs.keys).map(([id, keys]) => [id, [...keys]]));
+
 /** What the user chose, read once each time it changes: the store follows every read, and showing the keys takes many. */
 const chosen = createRoot(() =>
-  createMemo<CustomKeys>(() => Object.fromEntries(Object.entries(prefs.keys).map(([id, keys]) => [id, [...keys]]))),
+  createMemo<CustomKeys>(() => {
+    // keys of a command that isn't here would run nothing, and hide the command they come with
+    const here = new Set(KEYED_COMMANDS.map((c) => c.id));
+    return Object.fromEntries(Object.entries(kept()).filter(([id]) => here.has(id)));
+  }),
 );
 
 /** The keys a command comes with, here. */
@@ -40,6 +50,9 @@ export function allKeys(id: string): readonly string[] {
 
 /** The command that runs when `keys` are pressed, or "". */
 export const runs = (keys: string) => commandFor(keys, isMac, chosen());
+
+/** The command a key press is the shortcut of, or "". `either` as in `shortcutCommand`. */
+export const pressedCommand = (e: Keys, either = false): string => shortcutCommand(e, isMac, either, chosen());
 
 /** The keys to show for a command: the first that run it, not another that has them too, or "". */
 export const keysOf = (id: string): string => allKeys(id).find((k) => [id, ""].includes(runs(k))) ?? "";
@@ -63,7 +76,7 @@ export const alsoWith = (keys: string, id: string) =>
 export const fixedKeys = (keys: string) => fixedUse(keys, isMac, !isTauri);
 
 function change(id: string, keys: readonly string[]) {
-  const next = { ...chosen() };
+  const next = kept();
   const own = ownKeys(id);
   if (keys.length === own.length && keys.every((k) => own.includes(k))) delete next[id];
   else next[id] = [...keys];
@@ -79,7 +92,7 @@ export function addKeys(id: string, keys: string, old = "") {
   else list[at] = keys;
   // the last given runs, so it goes to the end, even when it was there
   if (alsoWith(keys, id).length && isCustom(id)) {
-    const { [id]: _moved, ...others } = chosen();
+    const { [id]: _moved, ...others } = kept();
     setPref("keys", others);
   }
   change(id, list);
@@ -93,7 +106,7 @@ export const removeKeys = (id: string, keys: string) =>
 
 /** Back to the keys Quire comes with: of one command, or of all. */
 export function resetKeys(id?: string) {
-  const { [id ?? ""]: _own, ...others } = chosen();
+  const { [id ?? ""]: _own, ...others } = kept();
   setPref("keys", id ? others : {});
 }
 
@@ -170,6 +183,9 @@ globalThis.window?.addEventListener(
     e.preventDefault();
     if (bare && e.key === "Escape") return press("cancel");
     if (bare && (e.key === "Backspace" || e.key === "Delete")) return press("clear");
+    // the keys a command comes with can always be given back to it, also those no other can have
+    const own = pressedKeys(e as Keys, isMac).replace("Enter", "↩");
+    if (own && own === defaultKeys(choosing()!.id, isMac)) return press({ keys: own });
     press(chosenKeys(e as Keys, isMac));
   },
   true,

@@ -6,6 +6,7 @@ import { Portal } from "solid-js/web";
 import { announce, pointerMoved } from "./a11y";
 import { openChoice, setFresh, setSourceChanger } from "./Choice";
 import { evaluationOrder } from "./evalKey";
+import { ownKeys } from "./fieldKeys";
 import { fold } from "./fold";
 import { t } from "./i18n";
 import {
@@ -44,6 +45,12 @@ interface Making {
 const regionById = (id: string): Region | undefined => layout().byId.get(id)?.region;
 
 const [making, setMaking] = createSignal<Making | null>(null);
+
+/** Whether the line a choice is being made on is in error meanwhile: it isn't wrong yet, only not finished. */
+export const unfinishedChoice = () => {
+  const id = making()?.id;
+  return !!id && !!state.views[id]?.error;
+};
 
 const rectOf = (id: string) => {
   const r = document.querySelector(`[data-region="${CSS.escape(id)}"]`)?.getBoundingClientRect();
@@ -217,8 +224,6 @@ function Panel(props: { m: Making }) {
       );
     else {
       const region = { kind: "choice", at: m.at, name: name(), ...parts };
-      if (taken) return;
-      taken = true;
       id = insertRegion(region as Omit<Region, "id">);
     }
     setMaking(null);
@@ -290,7 +295,7 @@ function Panel(props: { m: Making }) {
   };
 
   const onKey = (e: KeyboardEvent) => {
-    e.stopPropagation();
+    ownKeys(e);
     if (e.isComposing) return;
     if (e.key === "Enter") {
       e.preventDefault();

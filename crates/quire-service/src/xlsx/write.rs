@@ -69,7 +69,7 @@ pub fn table_xlsx_file(path: &Path, doc: &Json, id: &str, texts: &[Vec<String>])
 fn package(r: &Region, views: &[Vec<CellView>], texts: &[Vec<String>]) -> Result<Vec<u8>> {
     let mut styles = Styles::default();
     let mut strings = Strings::default();
-    let sheet = sheet(r, views, texts, &mut styles, &mut strings);
+    let sheet = sheet(r, views, texts, &mut styles, &mut strings)?;
     let name = sheet_name(r.extra.get("name").and_then(Json::as_str).unwrap_or_default());
     let part = |name: &str, kind: &str| {
         format!(
@@ -153,9 +153,8 @@ struct Strings {
 
 impl Strings {
     fn index(&mut self, s: &str) -> usize {
-        let s: String = s.chars().take(LONGEST).collect();
-        *self.at.entry(s.clone()).or_insert_with(|| {
-            self.list.push(s);
+        *self.at.entry(s.to_string()).or_insert_with(|| {
+            self.list.push(s.to_string());
             self.list.len() - 1
         })
     }
@@ -250,7 +249,7 @@ fn sheet(
     texts: &[Vec<String>],
     styles: &mut Styles,
     strings: &mut Strings,
-) -> String {
+) -> Result<String> {
     let raw: Vec<Vec<String>> = r
         .extra
         .get("rows")
@@ -334,6 +333,9 @@ fn sheet(
         };
         (if shown.is_empty() { Held::Nothing } else { Held::Text(shown) }, String::new())
     };
+    let by_zero = |at: (usize, usize)| {
+        view(at).and_then(|v| v.error.as_deref()).is_some_and(|e| e == "division by zero")
+    };
     // a formula goes along when all it reads is what Excel reads too: numbers without units, texts
     // and empty cells
     let formula = |at: (usize, usize), text: &str| -> Option<String> {
@@ -353,7 +355,8 @@ fn sheet(
                         }
                 })
         };
-        let ok = plain(at)
+        // a division by zero is Excel's too; what another error is about it might not even read
+        let ok = (plain(at) || by_zero(at))
             && formula::reads(f).iter().all(|(a, b)| {
                 let rows = a.row.min(b.row)..=a.row.max(b.row).min(raw.len());
                 let cols = a.col.min(b.col)..=a.col.max(b.col).min(width);
@@ -461,6 +464,12 @@ fn sheet(
             let style = styles.index(Style { font, fill, border, code, align });
 
             let at = cell_label(row, col);
+            // Excel refuses the whole file for one longer than this, and part of a text is another text
+            if matches!(&held, Held::Text(s) if s.encode_utf16().count() > LONGEST) {
+                return Err(ServiceError(format!(
+                    "the cell {at} has more text than Excel holds in one ({LONGEST} characters)"
+                )));
+            }
             let f = formula((row, col), text).map_or(String::new(), |f| format!("<f>{}</f>", esc(&f)));
             data.push_str(&match held {
                 // a formula that gives an empty text
@@ -483,7 +492,10 @@ fn sheet(
                 Held::Text(s) => {
                     format!("<c r=\"{at}\" s=\"{style}\" t=\"s\"><v>{}</v></c>", strings.index(&s))
                 }
-                Held::Error => format!("<c r=\"{at}\" s=\"{style}\" t=\"e\"><v>#VALUE!</v></c>"),
+                Held::Error => {
+                    let said = if by_zero((row, col)) { "#DIV/0!" } else { "#VALUE!" };
+                    format!("<c r=\"{at}\" s=\"{style}\" t=\"e\">{f}<v>{said}</v></c>")
+                }
             });
         }
         data.push_str("</row>");
@@ -516,7 +528,7 @@ fn sheet(
         format!("<mergeCells count=\"{}\">{merged}</mergeCells>", merges.len())
     };
     // without Excel's own lines the table's are seen
-    format!(
+    Ok(format!(
         "<worksheet xmlns=\"{MAIN}\"><sheetViews><sheetView showGridLines=\"0\" workbookViewId=\"0\"/></sheetViews><sheetFormatPr defaultRowHeight=\"15\"/>{cols}<sheetData>{data}</sheetData>{merged}</worksheet>"
-    )
+    ))
 }

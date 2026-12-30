@@ -103,7 +103,7 @@ pub(super) fn size(
             (w, lines.max(1.0) * line + 4.0)
         }
         "image" | "plot2d" | "plot3d" => {
-            let default = if r.kind == "plot3d" { [420.0, 340.0] } else { [480.0, 260.0] };
+            let default = if r.kind == "plot3d" { [420.0, 340.0] } else { [440.0, 260.0] };
             let [w, h] = size_of(r).unwrap_or(if r.kind == "image" { [200.0, 150.0] } else { default });
             (w, h + caption)
         }

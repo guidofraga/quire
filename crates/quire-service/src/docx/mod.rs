@@ -519,6 +519,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("en", "checked") => "Checked",
             ("en", "approved") => "Approved",
             ("en", "unsigned") => "Not signed",
+            ("en", "missingRef") => "missing reference",
             ("en", "changedSince") => "Changed since signed",
             ("pt", "contentsTitle") => "Sumário",
             ("pt", "figuresTitle") => "Lista de figuras",
@@ -542,6 +543,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("pt", "checked") => "Verificado",
             ("pt", "approved") => "Aprovado",
             ("pt", "unsigned") => "Não assinado",
+            ("pt", "missingRef") => "referência não encontrada",
             ("pt", "changedSince") => "Alterado desde a assinatura",
             ("es", "contentsTitle") => "Contenido",
             ("es", "figuresTitle") => "Lista de figuras",
@@ -565,6 +567,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("es", "checked") => "Revisado",
             ("es", "approved") => "Aprobado",
             ("es", "unsigned") => "Sin firmar",
+            ("es", "missingRef") => "referencia no encontrada",
             ("es", "changedSince") => "Modificado desde la firma",
             _ => return None,
         })
@@ -971,7 +974,7 @@ impl<'a> Writer<'a> {
         let Some(num) = self.numbers.get(target).cloned() else {
             let mut r = rpr.clone();
             r.color = Some(ERROR_COLOR.into());
-            return r.text("missing reference");
+            return r.text(&self.word("missingRef"));
         };
         let mark = bookmark(REF, target);
         let title = self.titles.get(target).cloned().unwrap_or_default();
@@ -1298,7 +1301,7 @@ impl<'a> Writer<'a> {
     fn figure(&mut self, r: &Region, ind: i64, room: f64) -> Vec<Block> {
         let default = match r.kind.as_str() {
             "plot3d" => [420.0, 340.0],
-            "plot2d" => [480.0, 260.0],
+            "plot2d" => [440.0, 260.0],
             _ => [200.0, 150.0],
         };
         let size = r

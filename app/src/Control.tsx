@@ -76,6 +76,12 @@ export function Slider(props: { r: Region }) {
     if (!track()) return t("control.noLimits");
     return sameUnit(control(), s) ? null : t("control.otherUnit", { limit: control().unit ?? "1" });
   };
+  /** The value was typed past the ends: the thumb is at one, and says that it isn't the value. */
+  const beyond = () => {
+    const [s, c] = [setting(), control()];
+    if (!s || why() || (s.number >= c.min! && s.number <= c.max!)) return null;
+    return t("control.beyond", { min: `${c.min}`, max: prettyValue(`${c.max}${s.rest}`) });
+  };
   const at = () => (why() ? 0 : stepOf(track()!, setting()!.number));
   // one drag is one undo step, however many values it goes through
   let done: (() => void) | undefined;
@@ -97,6 +103,7 @@ export function Slider(props: { r: Region }) {
     <input
       type="range"
       class="control-slider"
+      classList={{ beyond: !!beyond() }}
       data-control
       tabIndex={-1}
       min={0}
@@ -104,7 +111,7 @@ export function Slider(props: { r: Region }) {
       step={1}
       value={at()}
       disabled={!!why() || !!props.r.disabled}
-      title={why() ?? undefined}
+      title={why() ?? beyond() ?? undefined}
       aria-label={setting()?.name ?? t("control.slider")}
       aria-valuetext={setting() ? prettyValue(`${setting()!.digits}${setting()!.rest}`) : undefined}
       onPointerDown={(e) => {

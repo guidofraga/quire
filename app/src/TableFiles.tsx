@@ -5,13 +5,13 @@ import { unwrap } from "solid-js/store";
 import { pointerMoved, useModal } from "./a11y";
 import { api, isTauri, type SheetTable } from "./api";
 import { base64, bytesOf } from "./base64";
-import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
+import { decimalComma, parseCsv, tableNameFrom, toCsv } from "./csv";
 import { downloadBlob } from "./downloadBlob";
 import { t } from "./i18n";
 import { mergesOf } from "./merges";
 import { dateFormat } from "./numberFormats";
 import { flash, layout, state } from "./store";
-import { docLang, evaluated, insertTable, isSheet, shownText } from "./TableEditor";
+import { docLang, evaluated, insertTable, isSheet, shownText, spreadsheetText } from "./TableEditor";
 
 const EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -76,6 +76,7 @@ function insertSheet(file: string, sheet: SheetTable, named: string) {
   });
   const notes = [said(sheet.rows.length, file, name)];
   if (sheet.asValues) notes.push(t("excel.asValues", { count: sheet.asValues }));
+  if (sheet.inError) notes.push(t("excel.inError", { count: sheet.inError }));
   if (sheet.cutFrom)
     notes.push(
       t("excel.cut", {
@@ -171,14 +172,8 @@ const fileName = (name: unknown, ext: string) => `${typeof name === "string" && 
 export async function exportCsv(id: string) {
   const r = await tableToExport(id);
   if (!r) return;
-  const comma = decimalComma(state.doc.meta?.lang);
-  const cells = state.views[id]?.cells ?? [];
-  const rows = shownText(r).map((row, i) =>
-    row.map((text, j) => {
-      return comma && cells[i]?.[j]?.result && cells[i][j]!.result!.t !== "Str" ? withDecimalComma(text) : text;
-    }),
-  );
-  const csv = toCsv(rows, comma ? ";" : ",");
+  const rows = spreadsheetText(r);
+  const csv = toCsv(rows, decimalComma(state.doc.meta?.lang) ? ";" : ",");
   const suggested = fileName(r.name, "csv");
   if (!isTauri) {
     downloadBlob(new Blob([csv], { type: "text/csv" }), suggested);

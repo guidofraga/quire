@@ -202,7 +202,14 @@ const expandedKey = (path: string) => `quire.notebook.open:${path}`;
 export const SIDEBAR_WIDTH = 248;
 export const SIDEBAR_LEAST = 190;
 export const SIDEBAR_MOST = 420;
-export const [sidebarWidth, setSidebarWidthSignal] = createSignal(read("quire.sidebar.width", SIDEBAR_WIDTH));
+/** A width the sidebar can have; its own for what is no width. */
+function sidebarFit(px: unknown): number {
+  const w = typeof px === "number" && Number.isFinite(px) ? px : SIDEBAR_WIDTH;
+  return Math.round(Math.min(SIDEBAR_MOST, Math.max(SIDEBAR_LEAST, w)));
+}
+export const [sidebarWidth, setSidebarWidthSignal] = createSignal(
+  sidebarFit(read("quire.sidebar.width", SIDEBAR_WIDTH)),
+);
 
 /** What can stand beside the strip of icons (Rail.tsx): the notebook's notes, or a list of the document. */
 export const LISTS = ["headings", "figures", "checks", "variables"] as const;
@@ -298,7 +305,7 @@ export function hidePanel(p: Panel) {
 }
 
 export function setSidebarWidth(px: number) {
-  const w = Math.round(Math.min(SIDEBAR_MOST, Math.max(SIDEBAR_LEAST, px)));
+  const w = sidebarFit(px);
   setSidebarWidthSignal(w);
   write("quire.sidebar.width", w);
 }

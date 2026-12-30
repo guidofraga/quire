@@ -77,6 +77,8 @@ Each line of a `math` block is one line of the calculation, in the [linear synta
 | `M <= M.Rd` | A design check |
 | `L := 6 m // span` | A note beside the line |
 
+A definition written outside a `math` block is text, and `quire new` says so.
+
 A line with a bracket still open goes on in the next one. An empty line leaves more space, and a line with only a note is a line of text.
 
 ## Tables
@@ -108,7 +110,7 @@ Between two `---` lines at the very top, one `key: value` per line:
 | `title`, `authors`, `company`, `subject` | The document's details. Several authors are separated by commas |
 | `lang` | Its language, such as `en` or `pt-BR` |
 | `decimals` | How many decimals results show, 0 to 15 |
-| `results` | `working` shows results in the units you work in, `si` in SI |
+| `results` | `working` (what it is when left out) shows results in the units you work in, `si` in SI |
 | `paper` | `A3`, `A4`, `A5`, `Letter` or `Legal` |
 
 ## Ids
